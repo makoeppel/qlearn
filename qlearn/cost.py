@@ -70,6 +70,7 @@ class Cost:
     dsps: int = 0
     latency: int = 0              # clock cycles
     detail: list = field(default_factory=list)
+    brams: int = 0                # 36k BRAM blocks (only reported by estimators that model them)
 
     def add(self, name, luts=0.0, ffs=0.0, dsps=0, latency=0):
         self.luts += luts
@@ -80,11 +81,12 @@ class Cost:
 
     def as_dict(self):
         return dict(luts=int(round(self.luts)), ffs=int(round(self.ffs)), dsps=int(self.dsps),
-                    latency_cycles=int(self.latency))
+                    brams=int(self.brams), latency_cycles=int(self.latency))
 
     def __repr__(self):
         d = self.as_dict()
-        return f"Cost(LUT~{d['luts']}, FF~{d['ffs']}, DSP {d['dsps']}, latency {d['latency_cycles']} cycles)"
+        b = f", BRAM {d['brams']}" if d["brams"] else ""
+        return f"Cost(LUT~{d['luts']}, FF~{d['ffs']}, DSP {d['dsps']}{b}, latency {d['latency_cycles']} cycles)"
 
 
 def _tree(n):
@@ -107,11 +109,13 @@ def estimate(g: QGraph, p: CostParams = None) -> Cost:
             accw = op.acc_type.width
             xw = op.in_type.width
             lut = 0.0
+            mult_lut = 0.0
             for o in range(op.W.shape[0]):
                 row = op.W[o]
                 nz = row[row != 0]
-                lut += sum(max(csd_digits(w) - 1, 0) for w in nz) * (xw + op.w_type.width) * p.lut_per_adder_bit
+                mult_lut += sum(max(csd_digits(w) - 1, 0) for w in nz) * (xw + op.w_type.width) * p.lut_per_adder_bit
                 lut += max(len(nz) + (op.b[o] != 0) - 1, 0) * accw * p.lut_per_adder_bit
+            lut += mult_lut
             levels = _tree(op.W.shape[1] + 1)
             ff = op.W.shape[0] * accw * (levels + 1)
             lat = 1 + levels
@@ -120,6 +124,7 @@ def estimate(g: QGraph, p: CostParams = None) -> Cost:
                 ff += op.W.shape[0] * op.out_type.width
                 lat += 1
             c.add(name, lut, ff, 0, lat)
+            c.detail[-1]["mult_luts"] = round(mult_lut * p.lut_scale)
         elif isinstance(op, QPoly2):
             w = op.in_type.width
             lut, d = 0.0, 0

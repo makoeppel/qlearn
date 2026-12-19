@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use qlearn, please cite it as below."
+title: "Quantization-aware scikit-learn models with bit-exact C / HLS / VHDL export and hardware-aware AutoML"
+type: software
+authors:
+  - family-names: "Snella Köppel"
+    given-names: "Marius"
+    affiliation: "ETH Zurich"
+version: "0.1.0"
+date-released: "2026-12-19"
+license: Apache-2.0
+repository-code: "https://github.com/makoeppel/qlearn"
+url: "https://qlearn.readthedocs.io"
+keywords:
+  - quantization
+  - quantization-aware training
+  - autoML
+  - Keras
+  - HGQ
+  - scikit-learn
+  - FPGA
+  - hls4ml

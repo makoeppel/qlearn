@@ -306,6 +306,7 @@ def list_families(task=None, available_only=True):
 # =====================================================================================
 COST_METRICS = {
     "luts": lambda c: c["luts"],
+    "brams": lambda c: c.get("brams", 0),
     "lut_eq": lambda c: c["luts"] + 50 * c["dsps"],      # DSP ~ 50 LUTs
     "dsps": lambda c: c["dsps"],
     "latency": lambda c: c["latency_cycles"],
@@ -359,12 +360,12 @@ class SearchResult:
 
     def table(self, which="pareto") -> str:
         rows = self.pareto if which == "pareto" else sorted(self.ok, key=lambda c: -c.score)
-        hdr = f"{'#':>4} {'family':14s} {'score':>7} {'LUT':>8} {'FF':>8} {'DSP':>5} {'lat':>4}  params"
+        hdr = f"{'#':>4} {'family':14s} {'score':>7} {'LUT':>8} {'FF':>8} {'DSP':>5} {'BRAM':>5} {'lat':>4}  params"
         lines = [hdr, "-" * len(hdr)]
         for c in rows:
             p = ", ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}" for k, v in c.params.items())
             lines.append(f"{c.number:>4} {c.family:14s} {c.score:7.4f} {c.cost['luts']:>8} {c.cost['ffs']:>8} "
-                         f"{c.cost['dsps']:>5} {c.cost['latency_cycles']:>4}  {p}")
+                         f"{c.cost['dsps']:>5} {c.cost.get('brams', 0):>5} {c.cost['latency_cycles']:>4}  {p}")
         return "\n".join(lines)
 
     def to_dataframe(self):
@@ -435,7 +436,8 @@ def search(X, y, X_val=None, y_val=None, *, input_type="ap_fixed<16,6>", familie
                           _within(cost, budget), time.time() - start)
         except Exception as e:  # keep searching
             params = {k: v for k, v in trial.params.items() if k != "family"}
-            c = Candidate(number, fam, params, -np.inf, {"luts": 0, "ffs": 0, "dsps": 0, "latency_cycles": 0},
+            c = Candidate(number, fam, params, -np.inf, {"luts": 0, "ffs": 0, "dsps": 0, "brams": 0,
+                                                         "latency_cycles": 0},
                           None, False, time.time() - start, f"{type(e).__name__}: {e}")
             if verbose:
                 print(f"[{number:3d}] {fam:14s} failed: {c.error[:120]}")

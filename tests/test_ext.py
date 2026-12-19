@@ -62,3 +62,58 @@ def test_qkeras_v3_lowering_bit_exact(data3, tmp_path):
     assert np.array_equal(m.graph_.decision_codes(X) * head_in.lsb, z.astype(np.float64))
     codes = m.graph_.quantize_input(X[:80])
     assert np.array_equal(run_generated(m.graph_, codes, "c"), m.graph_.forward_codes(codes))
+
+
+def _qkeras_hls4ml_ready():
+    if AV["qkeras"] != "qkeras-v3" or not AV["hls4ml"]:
+        return False
+    from qlearn.ext.qkeras_v3 import hls4ml_supports_qkeras_v3, hls4ml_backend_ok
+    return hls4ml_supports_qkeras_v3() and hls4ml_backend_ok()
+
+
+@pytest.mark.skipif(not _qkeras_hls4ml_ready(),
+                    reason="needs qkeras-v3 and an hls4ml with the qkeras-v3 converter that handles this Keras backend")
+@pytest.mark.parametrize("weight_bits", [6, 10])
+def test_qkeras_v3_hls4ml_path(weight_bits, data3, tmp_path):
+    from qlearn.ext.qkeras_v3 import QKerasClassifier
+    X, y = data3
+    m = QKerasClassifier(hidden=(12,), input_type="ap_fixed<12,4>", weight_bits=weight_bits, epochs=5).fit(X, y)
+    # hls4ml C++ == Keras == qlearn integer graph, bit for bit
+    assert m.verify_hls4ml(X, 200)
+    est = m.hls4ml_estimate()
+    assert set(est["layers"]) == {l.name for l in m.model_.layers if type(l).__name__ == "QDense"}
+    assert est["mults"] == 8 * 12 + 12 * 3
+    # hls4ml's DSP estimator maps < 9-bit weights to LUTs
+    assert (est["dsps"] == 0) == (weight_bits < 9)
+    c, q = m.cost(), m.cost(source="qlearn")
+    assert c.dsps == est["dsps"] and c.ffs == est["ffs"]
+    assert (c.luts < q.luts) if est["dsps"] else (c.luts == q.luts)
+    paths = m.export("hls4ml", str(tmp_path / "prj"))
+    assert (tmp_path / "prj" / "firmware").exists() and paths["project"]
+
+
+@pytest.mark.skipif(not _qkeras_hls4ml_ready(), reason="needs qkeras-v3 and an hls4ml with the qkeras-v3 converter")
+@pytest.mark.parametrize("io_type,strategy,rf", [("io_parallel", "Latency", 1), ("io_parallel", "Resource", 4),
+                                                 ("io_stream", "Latency", 1), ("io_stream", "Resource", 2)])
+def test_formula_estimates_match_hls4ml(io_type, strategy, rf, data3, monkeypatch):
+    """The TensorFlow-free re-implementation must give hls4ml's numbers (runs where hls4ml's estimators import)."""
+    pytest.importorskip("tensorflow")
+    pytest.importorskip("keras_tuner")
+    import builtins
+    from qlearn.ext import qkeras_v3 as qk
+    X, y = data3
+    m = qk.QKerasClassifier(hidden=(12,), input_type="ap_fixed<12,4>", weight_bits=10, epochs=2).fit(X, y)
+    hm = m.to_hls4ml(io_type=io_type, strategy=strategy, reuse_factor=rf)
+    ref = qk.hls4ml_estimate(m.model_, m._t(), hls_model=hm, io_type=io_type, strategy=strategy, reuse_factor=rf)
+    assert ref["estimator"] == "hls4ml"
+    real_import = builtins.__import__
+
+    def no_estimators(name, *a, **k):
+        if name.startswith("hls4ml.optimization"):
+            raise ImportError(name)
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_estimators)
+    alt = qk.hls4ml_estimate(m.model_, m._t(), hls_model=hm, io_type=io_type, strategy=strategy, reuse_factor=rf)
+    assert alt["estimator"].startswith("hls4ml formulas")
+    assert alt["layers"] == ref["layers"]

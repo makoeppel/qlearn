@@ -92,7 +92,7 @@ naming the adapter to use instead.
 |---|---|---|---|
 | `ext.conifer.ConiferModel` | GradientBoosting{Classifier,Regressor}, RandomForest*, ExtraTrees*, xgboost | conifer VHDL / HLS / FPU | Trains on inputs already quantized to the firmware type, so thresholds are exact ("QAT for trees"). qlearn writes conifer's ensemble description itself, because conifer's own sklearn converter has no regressors and mis-scores forests. Emulation uses conifer's C++ backend. |
 | `ext.hgq2.HGQ2Classifier/Regressor` | MLPs with HGQ2 per-weight bit widths | hls4ml (Vitis/Vivado/…) | `verify()` compiles the hls4ml model and checks it is bit-exact; `cost()` reports EBOPs. |
-| `ext.qkeras_v3.QKerasClassifier`, `qgraph_from_qkeras(model, ...)` | qkeras-v3 MLPs (QDense, QActivation) | **qlearn's own** C / HLS / VHDL | hls4ml 1.3 has no converter for qkeras-v3 layers, so qlearn lowers them into its IR. Rounding/overflow modes are detected by probing each quantizer, and the test checks the integer logits equal Keras's. |
+| `ext.qkeras_v3.QKerasClassifier`, `qgraph_from_qkeras(model, ...)`, `qkeras_to_hls4ml`, `hls4ml_estimate` | qkeras-v3 MLPs (QDense, QActivation) | qlearn's own C / HLS / VHDL, **or** hls4ml (main branch, Keras-3 QKeras converter) | Lowered into qlearn's IR (rounding/overflow detected by probing each quantizer; integer logits equal Keras's). With hls4ml main: `export('hls4ml', dir)`, `verify_hls4ml(X)` (hls4ml C++ == Keras == qlearn graph, bit-exact), and `cost()` uses hls4ml's analytic estimators (DSP, BRAM, FF per layer, from the converted model's real precisions); LUTs and latency come from qlearn, with multipliers that hls4ml places on DSPs removed. `cost(source='qlearn')` gives qlearn's own estimate. |
 
 ### Environment notes
 
@@ -105,7 +105,12 @@ naming the adapter to use instead.
 * conifer's pip wheel lacks its git-submodule headers. Run
   `qlearn.ext.conifer.env_check()`; it prints how to link the Xilinx `ap_types`
   (hls4ml ships them) and `nlohmann/json.hpp`, and you also need `pip install pybind11`.
-* `KERAS_BACKEND` defaults to `jax` inside the adapters if you haven't set it.
+* `KERAS_BACKEND`: both NN adapters default to `jax` if you haven't set it. qkeras-v3 >= 1.3.1 no longer
+  needs TensorFlow, and the hls4ml path works on JAX once hls4ml's QKeras quantizer wrappers are backend-agnostic.
+  An older hls4ml calls `.numpy()` on quantizer outputs; `qlearn.ext.qkeras_v3.hls4ml_backend_ok()` tests this,
+  and the hls4ml path then asks for `KERAS_BACKEND=tensorflow`.
+* The hls4ml estimators (`hls4ml.optimization.dsp_aware_pruning`) need `keras-tuner`. They model DSP/BRAM/FF
+  only, and treat weights narrower than 9 bits as LUT multipliers (0 DSP).
 
 ## Installation
 
@@ -114,7 +119,8 @@ pip install -e .                       # core: numpy, scipy, scikit-learn
 pip install -e ".[automl]"             # + optuna (NSGA-II); random search without it
 pip install -e ".[trees]"              # + conifer, pybind11
 pip install -e ".[hgq2]"               # + hgq2, hls4ml, keras==3.15.1, jax
-pip install -e ".[qkeras]"             # + qkeras-v3, keras, jax   (separate env from hgq2!)
+pip install -e ".[qkeras]"             # + qkeras-v3[jax], jax, keras-tuner   (separate env from hgq2!)
+pip install "hls4ml @ git+https://github.com/fastmachinelearning/hls4ml.git"   # qkeras-v3 -> hls4ml + estimates
 pip install -e ".[dev]"                # + pytest
 ```
 
