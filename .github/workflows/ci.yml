@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload coverage data
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-core-py${{ matrix.python-version }}
           path: .coverage.*
@@ -132,7 +132,7 @@ jobs:
 
       - name: Upload coverage data
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.adapter }}
           path: .coverage.*

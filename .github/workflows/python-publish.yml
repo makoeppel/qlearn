@@ -35,7 +35,7 @@ jobs:
           test "${TAG#v}" = "$VERSION" || { echo "tag $TAG does not match version $VERSION"; exit 1; }
 
       - name: Upload distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dists
           path: dist/
