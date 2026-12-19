@@ -67,6 +67,7 @@ filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
 [tool.coverage.run]
 source = ["qlearn"]
 branch = true
+relative_files = true
 
 [tool.ruff]
 line-length = 120
