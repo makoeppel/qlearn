@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
-from conftest import CASES, CASE_IDS, fitted
-from qlearn.lower import lower, fold, NotSupported
+from conftest import CASE_IDS, CASES, fitted
+
 from qlearn.ir import FAffine
+from qlearn.lower import NotSupported, fold, lower
 
 
 @pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
@@ -17,10 +18,11 @@ def test_float_lowering_is_exact(case):
 
 
 def test_folding_collapses_affines():
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
     from sklearn.decomposition import PCA
     from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
     X = np.random.default_rng(0).normal(size=(200, 5))
     y = (X[:, 0] + X[:, 1] > 0).astype(int)
     p = make_pipeline(StandardScaler(), PCA(3), LogisticRegression()).fit(X, y)
@@ -30,6 +32,7 @@ def test_folding_collapses_affines():
 
 def test_unsupported_raises():
     from sklearn.tree import DecisionTreeClassifier
+
     X = np.random.default_rng(0).normal(size=(50, 3))
     m = DecisionTreeClassifier().fit(X, X[:, 0] > 0)
     with pytest.raises(NotSupported):

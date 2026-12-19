@@ -8,6 +8,7 @@ NOTE: ``hgq2`` ships a QKeras-compatibility package that is *also* imported as
 ``qkeras`` and overwrites qkeras-v3's files.  Install hgq2 and qkeras-v3 in separate
 environments; ``available()`` reports which one owns ``qkeras``.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -26,6 +27,7 @@ def qkeras_flavor():
     if spec is None:
         return None
     import os
+
     pkg = os.path.dirname(spec.origin)
     if os.path.isdir(os.path.join(pkg, "qlayers")) and not os.path.exists(os.path.join(pkg, "qconvolutional.py")):
         return "hgq2-shim"
@@ -35,5 +37,4 @@ def qkeras_flavor():
 
 
 def available() -> dict:
-    return {"conifer": _has("conifer"), "hgq2": _has("hgq"), "hls4ml": _has("hls4ml"),
-            "qkeras": qkeras_flavor()}
+    return {"conifer": _has("conifer"), "hgq2": _has("hgq"), "hls4ml": _has("hls4ml"), "qkeras": qkeras_flavor()}

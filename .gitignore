@@ -32,4 +32,17 @@ htmlcov/
 Thumbs.db
 
 # docs
-docs/source/api/generated/*
+docs/source/api/generated/
+
+# Build output of the docs
+docs/build/
+
+# qlearn / tool outputs
+out/
+examples/out/
+.fp_converter_*/
+qlearn_*/
+hls4mlprj_*/
+*.qgraph.json
+coverage.xml
+.ruff_cache/

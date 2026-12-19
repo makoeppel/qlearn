@@ -1,35 +1,58 @@
 """User-facing estimator: QModel wraps an sklearn estimator / pipeline."""
+
 from __future__ import annotations
 
-import copy
 import json
+
 import numpy as np
 from sklearn.base import BaseEstimator, clone
 from sklearn.model_selection import train_test_split
 
-from .lower import lower, fold, FloatModel
-from .quantize import quantize, QConfig
-from .qat import qat_finetune, QATConfig
-from .cost import estimate, CostParams
+from .cost import CostParams, estimate
 from .ir import QGraph
+from .lower import fold, lower
+from .qat import QATConfig, qat_finetune
+from .quantize import QConfig, quantize
 
 
 class QModel(BaseEstimator):
     """Quantized, hardware-exportable version of an sklearn model.
 
-    Parameters
-    ----------
-    estimator : sklearn estimator or Pipeline (fitted if ``prefit=True``)
-    config    : QConfig, quantization settings
-    qat       : None (PTQ only), True, or a QATConfig
-    prefit    : estimator is already fitted; ``fit`` only calibrates / fine-tunes
-    qat_val_fraction : part of the training data held out to select the best QAT epoch
+    ``fit`` trains the float estimator (unless ``prefit``), lowers it to qlearn's IR, quantizes it on the
+    training data and optionally fine-tunes it with QAT. After ``fit``, ``predict`` is bit-exact with the
+    C, HLS and VHDL that ``export`` writes.
 
-    After ``fit``: ``predict`` is bit-exact with the exported C/HLS/VHDL.
+    Args:
+        estimator: sklearn estimator or ``Pipeline``; already fitted if ``prefit=True``.
+        config: Quantization settings (:class:`~qlearn.QConfig`). Defaults to ``QConfig()``.
+        qat: ``None`` for post-training quantization only, ``True`` for QAT with default settings, or a
+            :class:`~qlearn.QATConfig`.
+        prefit: The estimator is already fitted; ``fit`` only quantizes (and fine-tunes).
+        qat_val_fraction: Fraction of the training data held out to select the best QAT epoch.
+        random_state: Seed for the QAT split and fine-tuning.
+
+    Attributes:
+        estimator_: The fitted float estimator.
+        float_model_: The lowered and folded float op chain.
+        graph_: The quantized :class:`~qlearn.QGraph` (bit-exact reference of the firmware).
+        qat_report_: Scores before and after QAT, or ``None``.
+        classes_: Class labels (classifiers only).
+
+    Example:
+        >>> qm = QModel(make_pipeline(StandardScaler(), GaussianNB()),
+        ...             QConfig(input_type="ap_fixed<12,4>", weight_bits=4), qat=True).fit(X, y)
+        >>> qm.export("vhdl", "fw/")
     """
 
-    def __init__(self, estimator, config: QConfig | None = None, qat=None, prefit: bool = False,
-                 qat_val_fraction: float = 0.2, random_state: int = 0):
+    def __init__(
+        self,
+        estimator,
+        config: QConfig | None = None,
+        qat=None,
+        prefit: bool = False,
+        qat_val_fraction: float = 0.2,
+        random_state: int = 0,
+    ):
         self.estimator = estimator
         self.config = config
         self.qat = qat
@@ -56,11 +79,13 @@ class QModel(BaseEstimator):
             if self.qat_val_fraction and len(X) >= 50:
                 strat = y if self.graph_.task == "classify" else None
                 try:
-                    Xt, Xv, yt, yv = train_test_split(X, y, test_size=self.qat_val_fraction,
-                                                      random_state=self.random_state, stratify=strat)
+                    Xt, Xv, yt, yv = train_test_split(
+                        X, y, test_size=self.qat_val_fraction, random_state=self.random_state, stratify=strat
+                    )
                 except ValueError:
-                    Xt, Xv, yt, yv = train_test_split(X, y, test_size=self.qat_val_fraction,
-                                                      random_state=self.random_state)
+                    Xt, Xv, yt, yv = train_test_split(
+                        X, y, test_size=self.qat_val_fraction, random_state=self.random_state
+                    )
             else:
                 Xt, yt, Xv, yv = X, y, None, None
             self.qat_report_ = qat_finetune(self.graph_, Xt, yt, qcfg, Xv, yv)
@@ -91,6 +116,7 @@ class QModel(BaseEstimator):
         if self.graph_.task == "classify":
             return float(np.mean(p == np.asarray(y)))
         from sklearn.metrics import r2_score
+
         return float(r2_score(y, p))
 
     def quantize_input(self, X):
@@ -101,8 +127,11 @@ class QModel(BaseEstimator):
         return estimate(self.graph_, params)
 
     def summary(self) -> str:
-        s = [f"QModel[{self.float_model_.meta.get('estimator')}]  float ops: {self.float_model_.summary()}",
-             self.graph_.summary(), f"estimated: {self.cost()}"]
+        s = [
+            f"QModel[{self.float_model_.meta.get('estimator')}]  float ops: {self.float_model_.summary()}",
+            self.graph_.summary(),
+            f"estimated: {self.cost()}",
+        ]
         if self.qat_report_:
             s.append(f"QAT: {self.qat_report_}")
         return "\n".join(s)
@@ -111,15 +140,19 @@ class QModel(BaseEstimator):
         """backend: 'c' (C99), 'hls' (Vitis/Vivado HLS C++), 'vhdl', or 'json' (the QGraph)."""
         if backend == "c":
             from .backends.cgen import write_c
+
             return write_c(self.graph_, out_dir, name)
         if backend == "hls":
             from .backends.cgen import write_hls
+
             return write_hls(self.graph_, out_dir, name, **kw)
         if backend == "vhdl":
             from .backends.vhdl import write_vhdl
+
             return write_vhdl(self.graph_, out_dir, name, **kw)
         if backend == "json":
             import os
+
             os.makedirs(out_dir, exist_ok=True)
             p = os.path.join(out_dir, f"{name}.qgraph.json")
             self.save(p)
@@ -134,9 +167,11 @@ class QModel(BaseEstimator):
         for b in backends:
             if b in ("c", "hls"):
                 from .backends.harness import run_generated
+
                 out = run_generated(self.graph_, codes, b)
             elif b == "vhdl":
                 from .backends.vhdl import run_ghdl
+
                 out = run_ghdl(self.graph_, codes)
             else:
                 raise ValueError(b)

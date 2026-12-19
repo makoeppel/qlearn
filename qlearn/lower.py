@@ -4,14 +4,29 @@
 ``est.predict`` (up to float round-off), followed by ``fold`` which merges
 consecutive affine ops (scalers, PCA, linear models collapse to one matrix).
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import itertools
+from dataclasses import dataclass, field
+
 import numpy as np
 
-from .ir import (FAffine, FBinarize, FPoly2, FDistance, FLut, FReLU, FQuantAct, FArgMax, FArgMin,
-                 FThreshold, FTopKVote, FTopKMean, FOvoVote, FOutput, run_float)
+from .ir import (
+    FAffine,
+    FArgMax,
+    FArgMin,
+    FBinarize,
+    FDistance,
+    FLut,
+    FOutput,
+    FOvoVote,
+    FPoly2,
+    FThreshold,
+    FTopKMean,
+    FTopKVote,
+    run_float,
+)
 
 
 class NotSupported(TypeError):
@@ -21,7 +36,7 @@ class NotSupported(TypeError):
 @dataclass
 class FloatModel:
     ops: list
-    task: str                         # 'classify' | 'regress'
+    task: str  # 'classify' | 'regress'
     labels: np.ndarray | None = None
     n_in: int = 0
     meta: dict = field(default_factory=dict)
@@ -48,6 +63,7 @@ def register(*names):
         for n in names:
             _LOWER[n] = f
         return f
+
     return deco
 
 
@@ -56,6 +72,7 @@ def register_transform(*names):
         for n in names:
             _TRANSFORM[n] = f
         return f
+
     return deco
 
 
@@ -70,6 +87,7 @@ def _name(est):
 # =====================================================================================
 # transformers -> list of float ops
 # =====================================================================================
+
 
 @register_transform("StandardScaler")
 def _std(est, n):
@@ -142,6 +160,7 @@ def _rbfs(est, n):
 # final estimators
 # =====================================================================================
 
+
 def _linear_head(coef, intercept, classes):
     coef = np.atleast_2d(coef)
     intercept = np.atleast_1d(intercept).astype(float)
@@ -150,15 +169,42 @@ def _linear_head(coef, intercept, classes):
     return [FAffine(coef, intercept), FArgMax()], "classify", np.asarray(classes)
 
 
-@register("LogisticRegression", "LogisticRegressionCV", "LinearSVC", "RidgeClassifier", "RidgeClassifierCV",
-          "SGDClassifier", "Perceptron", "PassiveAggressiveClassifier", "LinearDiscriminantAnalysis")
+@register(
+    "LogisticRegression",
+    "LogisticRegressionCV",
+    "LinearSVC",
+    "RidgeClassifier",
+    "RidgeClassifierCV",
+    "SGDClassifier",
+    "Perceptron",
+    "PassiveAggressiveClassifier",
+    "LinearDiscriminantAnalysis",
+)
 def _lin_clf(est, n):
     return _linear_head(est.coef_, est.intercept_, est.classes_)
 
 
-@register("LinearRegression", "Ridge", "RidgeCV", "Lasso", "LassoCV", "ElasticNet", "ElasticNetCV", "SGDRegressor",
-          "BayesianRidge", "ARDRegression", "HuberRegressor", "LinearSVR", "Lars", "LassoLars", "TheilSenRegressor",
-          "OrthogonalMatchingPursuit", "QuantileRegressor", "PassiveAggressiveRegressor", "TweedieRegressor")
+@register(
+    "LinearRegression",
+    "Ridge",
+    "RidgeCV",
+    "Lasso",
+    "LassoCV",
+    "ElasticNet",
+    "ElasticNetCV",
+    "SGDRegressor",
+    "BayesianRidge",
+    "ARDRegression",
+    "HuberRegressor",
+    "LinearSVR",
+    "Lars",
+    "LassoLars",
+    "TheilSenRegressor",
+    "OrthogonalMatchingPursuit",
+    "QuantileRegressor",
+    "PassiveAggressiveRegressor",
+    "TweedieRegressor",
+)
 def _lin_reg(est, n):
     if _name(est) == "TweedieRegressor" and est.power != 0:
         raise NotSupported("TweedieRegressor: only power=0 (identity link)")
@@ -171,10 +217,10 @@ def _lin_reg(est, n):
 def _gnb(est, n):
     # jll_c = log p_c - 0.5 sum log(2 pi var) - 0.5 sum (x - mu)^2 / var
     theta, var = est.theta_, est.var_
-    A = -0.5 / var                                  # coefficient of x^2
-    B = theta / var                                 # coefficient of x
-    c = (np.log(est.class_prior_) - 0.5 * np.log(2 * np.pi * var).sum(1) - 0.5 * (theta ** 2 / var).sum(1))
-    W = np.hstack([B, A])                           # matches FPoly2('diag') layout [x, x^2]
+    A = -0.5 / var  # coefficient of x^2
+    B = theta / var  # coefficient of x
+    c = np.log(est.class_prior_) - 0.5 * np.log(2 * np.pi * var).sum(1) - 0.5 * (theta**2 / var).sum(1)
+    W = np.hstack([B, A])  # matches FPoly2('diag') layout [x, x^2]
     return [FPoly2("diag"), FAffine(W, c), FArgMax()], "classify", est.classes_
 
 
@@ -186,7 +232,7 @@ def _qda(est, n):
     c = np.zeros(K)
     for k in range(K):
         R, S, mu = est.rotations_[k], est.scalings_[k], est.means_[k]
-        M = (R / S) @ R.T                           # inverse covariance (rank-aware)
+        M = (R / S) @ R.T  # inverse covariance (rank-aware)
         # -0.5 (x-mu)^T M (x-mu) = -0.5 x^T M x + mu^T M x - 0.5 mu^T M mu
         W[k, :n] = M @ mu
         for p, (i, j) in enumerate(pairs):
@@ -218,7 +264,7 @@ def _bnb(est, n):
 def _centroid_ops(C, metric):
     if metric in ("euclidean", "l2", "sqeuclidean"):
         # argmin ||x-c||^2 == argmax (2 c.x - ||c||^2)  -> one affine layer
-        return [FAffine(2 * C, -(C ** 2).sum(1)), FArgMax()]
+        return [FAffine(2 * C, -(C**2).sum(1)), FArgMax()]
     if metric in ("manhattan", "l1", "cityblock"):
         return [FDistance(C, "l1"), FArgMin()]
     raise NotSupported(f"metric {metric!r} not supported")
@@ -227,7 +273,7 @@ def _centroid_ops(C, metric):
 @register("NearestCentroid")
 def _nc(est, n):
     if getattr(est, "shrink_threshold", None):
-        pass   # centroids_ already shrunk
+        pass  # centroids_ already shrunk
     return _centroid_ops(est.centroids_, est.metric) + [], "classify", est.classes_
 
 
@@ -258,8 +304,11 @@ def _knn(est, n):
     metric = _knn_metric(est)
     if est.n_neighbors == 1:
         return [FDistance(X, metric), FArgMin(y.astype(np.int64))], "classify", est.classes_
-    return [FDistance(X, metric), FTopKVote(est.n_neighbors, y.astype(np.int64), len(est.classes_))], \
-        "classify", est.classes_
+    return (
+        [FDistance(X, metric), FTopKVote(est.n_neighbors, y.astype(np.int64), len(est.classes_))],
+        "classify",
+        est.classes_,
+    )
 
 
 @register("KNeighborsRegressor")
@@ -268,8 +317,12 @@ def _knnr(est, n):
         raise NotSupported("KNeighborsRegressor: only weights='uniform'")
     y = est._y
     y2 = y.reshape(len(y), -1).astype(float)
-    return [FDistance(est._fit_X, _knn_metric(est)), FTopKMean(est.n_neighbors, y2)], "regress", None, \
-        {"y_1d": y.ndim == 1}
+    return (
+        [FDistance(est._fit_X, _knn_metric(est)), FTopKMean(est.n_neighbors, y2)],
+        "regress",
+        None,
+        {"y_1d": y.ndim == 1},
+    )
 
 
 @register("SVC", "NuSVC")
@@ -282,8 +335,10 @@ def _svc(est, n):
     elif kernel == "rbf":
         kops = [FDistance(sv, "l2sq"), FLut("exp_neg", {"gamma": est._gamma})]
     elif kernel == "poly":
-        kops = [FAffine(sv, np.zeros(len(sv))),
-                FLut("poly", {"gamma": est._gamma, "coef0": est.coef0, "degree": est.degree})]
+        kops = [
+            FAffine(sv, np.zeros(len(sv))),
+            FLut("poly", {"gamma": est._gamma, "coef0": est.coef0, "degree": est.degree}),
+        ]
     elif kernel == "sigmoid":
         kops = [FAffine(sv * est._gamma, np.full(len(sv), est.coef0)), FLut("tanh", {})]
     else:
@@ -291,7 +346,7 @@ def _svc(est, n):
     # dual coefficients -> one row per ovo pair (sklearn order: (0,1),(0,2),...,(1,2),...)
     nsv = est.n_support_
     start = np.concatenate([[0], np.cumsum(nsv)])
-    dual = est._dual_coef_          # libsvm sign convention
+    dual = est._dual_coef_  # libsvm sign convention
     pairs = list(itertools.combinations(range(K), 2))
     W = np.zeros((len(pairs), len(sv)))
     for p, (i, j) in enumerate(pairs):
@@ -301,7 +356,7 @@ def _svc(est, n):
         W[p, sj] = dual[i, sj]
     b = est._intercept_.copy()
     if kernel == "linear":
-        W = W @ sv                                  # collapse to one affine on x
+        W = W @ sv  # collapse to one affine on x
     if K == 2:
         # sklearn's decision_function = -(libsvm decision); predict: classes_[dec > 0]
         return kops + [FAffine(-W, -b), FThreshold()], "classify", est.classes_
@@ -314,24 +369,45 @@ def _svr(est, n):
         return [FAffine(est.coef_, est.intercept_), FOutput()], "regress", None
     if est.kernel != "rbf":
         raise NotSupported("SVR: kernel linear or rbf")
-    return [FDistance(est.support_vectors_, "l2sq"), FLut("exp_neg", {"gamma": est._gamma}),
-            FAffine(est.dual_coef_, est.intercept_.astype(float)), FOutput()], "regress", None
+    return (
+        [
+            FDistance(est.support_vectors_, "l2sq"),
+            FLut("exp_neg", {"gamma": est._gamma}),
+            FAffine(est.dual_coef_, est.intercept_.astype(float)),
+            FOutput(),
+        ],
+        "regress",
+        None,
+    )
 
 
 # =====================================================================================
 # entry points
 # =====================================================================================
 
+
 def lower(est, n_features: int | None = None) -> FloatModel:
-    """Lower a *fitted* estimator or Pipeline."""
+    """Lower a fitted estimator or ``Pipeline`` to a chain of float ops.
+
+    Args:
+        est: Fitted sklearn estimator or ``Pipeline`` (see :func:`~qlearn.supported_estimators`).
+        n_features: Number of input features, if the first step does not record ``n_features_in_``.
+
+    Returns:
+        A ``FloatModel`` whose ``predict`` reproduces ``est.predict``.
+
+    Raises:
+        NotSupported: For an estimator or transformer without a lowering rule.
+    """
     from sklearn.pipeline import Pipeline
+
     steps = est.steps if isinstance(est, Pipeline) else [("est", est)]
     n = n_features if n_features is not None else getattr(steps[0][1], "n_features_in_", None)
     if n is None:
         raise ValueError("cannot infer number of input features; pass n_features")
     ops, nin = [], n
     cur = n
-    for name, step in steps[:-1]:
+    for _, step in steps[:-1]:
         if step is None or step == "passthrough":
             continue
         tn = _name(step)
@@ -343,8 +419,10 @@ def lower(est, n_features: int | None = None) -> FloatModel:
     final = steps[-1][1]
     fn = _name(final)
     if fn not in _LOWER:
-        raise NotSupported(f"estimator {fn} is not supported natively. Supported: {sorted(_LOWER)}. "
-                           "Trees: use qlearn.ext.conifer; NNs: qlearn.ext.hgq2 / qlearn.ext.qkeras_v3.")
+        raise NotSupported(
+            f"estimator {fn} is not supported natively. Supported: {sorted(_LOWER)}. "
+            "Trees: use qlearn.ext.conifer; NNs: qlearn.ext.hgq2 / qlearn.ext.qkeras_v3."
+        )
     res = _LOWER[fn](final, cur)
     fops, task, labels = res[:3]
     meta = res[3] if len(res) > 3 else {}
@@ -366,7 +444,7 @@ def _absorb_affine_into_quadratic(A, b, mode, W, c):
         Q += w * np.outer(A[i], A[j])[None]
         L += Wq[:, p][:, None] * (b[i] * A[j] + b[j] * A[i])[None]
         c2 = c2 + Wq[:, p] * b[i] * b[j]
-    Qs = Q + np.transpose(Q, (0, 2, 1))           # pair weight for i<j is Q_ij + Q_ji
+    Qs = Q + np.transpose(Q, (0, 2, 1))  # pair weight for i<j is Q_ij + Q_ji
     off = np.abs(Qs - np.diag(np.ones(n)) * Qs).max() if n > 1 else 0.0
     diag_ok = off <= 1e-12 * max(1.0, np.abs(Qs).max())
     new_mode = "diag" if diag_ok else "full"
@@ -376,16 +454,23 @@ def _absorb_affine_into_quadratic(A, b, mode, W, c):
 
 
 def fold(fm: FloatModel) -> FloatModel:
-    """Merge consecutive FAffine ops, and absorb an affine in front of a quadratic
-    (FPoly2 -> FAffine) block when that does not enlarge the hardware.  Exact in
-    real arithmetic."""
+    """Simplify a float op chain without changing its result (in real arithmetic).
+
+    Consecutive affine ops are merged, and an affine op in front of a quadratic block (``FPoly2`` followed by
+    ``FAffine``) is absorbed into it when that does not enlarge the hardware.
+
+    Args:
+        fm: Float op chain from :func:`~qlearn.lower`.
+
+    Returns:
+        The folded ``FloatModel``.
+    """
     out = []
     for op in fm.ops:
         if isinstance(op, FAffine) and out and isinstance(out[-1], FAffine):
             prev = out.pop()
             op = FAffine(op.W @ prev.W, op.W @ prev.b + op.b)
-        elif (isinstance(op, FAffine) and len(out) >= 2 and isinstance(out[-1], FPoly2)
-              and isinstance(out[-2], FAffine)):
+        elif isinstance(op, FAffine) and len(out) >= 2 and isinstance(out[-1], FPoly2) and isinstance(out[-2], FAffine):
             A, b = out[-2].W, out[-2].b
             mode, W2, c2 = _absorb_affine_into_quadratic(A, b, out[-1].mode, op.W, op.b)
             n_old = len(FPoly2(out[-1].mode).pairs(A.shape[0])) + A.shape[0] + A.size

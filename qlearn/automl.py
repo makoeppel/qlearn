@@ -11,22 +11,23 @@ use the external adapters when those packages are installed.
 
 Uses optuna's NSGA-II sampler when optuna is installed, random search otherwise.
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
 import time
-import traceback
 import warnings
+from dataclasses import dataclass
+
 import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .api import QModel
-from .quantize import QConfig
-from .qat import QATConfig
 from .fixed import FixedType
+from .qat import QATConfig
+from .quantize import QConfig
 
 # =====================================================================================
 # trial shim (random search) with an optuna-compatible subset of the API
@@ -71,6 +72,7 @@ def family(name, task="classify", requires=None, default=True):
     def deco(f):
         FAMILIES[name] = dict(fn=f, task=task, requires=requires, default=default)
         return f
+
     return deco
 
 
@@ -108,13 +110,17 @@ def _scaled(trial, est, allow_none=False):
 @family("logreg")
 def _f_logreg(trial, ctx):
     from sklearn.linear_model import LogisticRegression
+
     C = trial.suggest_float("C", 1e-3, 1e2, log=True)
-    return QModel(_scaled(trial, LogisticRegression(C=C, max_iter=2000)), _qcfg(trial, ctx, act=False), _qat(trial, ctx))
+    return QModel(
+        _scaled(trial, LogisticRegression(C=C, max_iter=2000)), _qcfg(trial, ctx, act=False), _qat(trial, ctx)
+    )
 
 
 @family("linsvc")
 def _f_linsvc(trial, ctx):
     from sklearn.svm import LinearSVC
+
     C = trial.suggest_float("C", 1e-3, 1e2, log=True)
     return QModel(_scaled(trial, LinearSVC(C=C, max_iter=5000)), _qcfg(trial, ctx, act=False), _qat(trial, ctx))
 
@@ -122,12 +128,14 @@ def _f_linsvc(trial, ctx):
 @family("lda")
 def _f_lda(trial, ctx):
     from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+
     return QModel(LinearDiscriminantAnalysis(), _qcfg(trial, ctx, act=False), _qat(trial, ctx))
 
 
 @family("gnb")
 def _f_gnb(trial, ctx):
     from sklearn.naive_bayes import GaussianNB
+
     vs = trial.suggest_float("var_smoothing", 1e-10, 1e-2, log=True)
     return QModel(_scaled(trial, GaussianNB(var_smoothing=vs)), _qcfg(trial, ctx), _qat(trial, ctx))
 
@@ -135,6 +143,7 @@ def _f_gnb(trial, ctx):
 @family("qda")
 def _f_qda(trial, ctx):
     from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
+
     r = trial.suggest_float("reg_param", 1e-4, 0.9, log=True)
     return QModel(_scaled(trial, QuadraticDiscriminantAnalysis(reg_param=r)), _qcfg(trial, ctx), _qat(trial, ctx))
 
@@ -143,14 +152,18 @@ def _f_qda(trial, ctx):
 def _f_poly2(trial, ctx):
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import PolynomialFeatures
+
     C = trial.suggest_float("C", 1e-3, 1e2, log=True)
-    est = make_pipeline(StandardScaler(), PolynomialFeatures(2, include_bias=False), LogisticRegression(C=C, max_iter=3000))
+    est = make_pipeline(
+        StandardScaler(), PolynomialFeatures(2, include_bias=False), LogisticRegression(C=C, max_iter=3000)
+    )
     return QModel(est, _qcfg(trial, ctx), _qat(trial, ctx))
 
 
 @family("centroid")
 def _f_centroid(trial, ctx):
     from sklearn.neighbors import NearestCentroid
+
     m = trial.suggest_categorical("metric", ["euclidean", "manhattan"])
     return QModel(_scaled(trial, NearestCentroid(metric=m)), _qcfg(trial, ctx, act=False))
 
@@ -158,6 +171,7 @@ def _f_centroid(trial, ctx):
 @family("knn", default=False)
 def _f_knn(trial, ctx):
     from sklearn.neighbors import KNeighborsClassifier
+
     k = trial.suggest_int("k", 1, 9, step=2)
     p = trial.suggest_categorical("p", [1, 2])
     return QModel(_scaled(trial, KNeighborsClassifier(k, p=p)), _qcfg(trial, ctx, act=False))
@@ -166,6 +180,7 @@ def _f_knn(trial, ctx):
 @family("svc_rbf")
 def _f_svc(trial, ctx):
     from sklearn.svm import SVC
+
     C = trial.suggest_float("C", 1e-2, 1e2, log=True)
     g = trial.suggest_float("gamma", 1e-3, 1.0, log=True)
     return QModel(_scaled(trial, SVC(C=C, gamma=g)), _qcfg(trial, ctx, lut=True), _qat(trial, ctx))
@@ -175,11 +190,15 @@ def _f_svc(trial, ctx):
 def _f_rff(trial, ctx):
     from sklearn.kernel_approximation import RBFSampler
     from sklearn.linear_model import LogisticRegression
+
     D = trial.suggest_int("n_components", 4, 64, log=True)
     g = trial.suggest_float("gamma", 1e-2, 2.0, log=True)
     C = trial.suggest_float("C", 1e-2, 1e2, log=True)
-    est = make_pipeline(StandardScaler(), RBFSampler(gamma=g, n_components=D, random_state=ctx.seed),
-                        LogisticRegression(C=C, max_iter=3000))
+    est = make_pipeline(
+        StandardScaler(),
+        RBFSampler(gamma=g, n_components=D, random_state=ctx.seed),
+        LogisticRegression(C=C, max_iter=3000),
+    )
     return QModel(est, _qcfg(trial, ctx, lut=True), _qat(trial, ctx))
 
 
@@ -187,6 +206,7 @@ def _f_rff(trial, ctx):
 @family("ridge", task="regress")
 def _f_ridge(trial, ctx):
     from sklearn.linear_model import Ridge
+
     a = trial.suggest_float("alpha", 1e-4, 1e2, log=True)
     return QModel(_scaled(trial, Ridge(alpha=a)), _qcfg(trial, ctx, act=False), _qat(trial, ctx))
 
@@ -195,6 +215,7 @@ def _f_ridge(trial, ctx):
 def _f_poly2r(trial, ctx):
     from sklearn.linear_model import Ridge
     from sklearn.preprocessing import PolynomialFeatures
+
     a = trial.suggest_float("alpha", 1e-4, 1e2, log=True)
     est = make_pipeline(StandardScaler(), PolynomialFeatures(2, include_bias=False), Ridge(alpha=a))
     return QModel(est, _qcfg(trial, ctx), _qat(trial, ctx))
@@ -203,6 +224,7 @@ def _f_poly2r(trial, ctx):
 @family("svr_rbf", task="regress")
 def _f_svr(trial, ctx):
     from sklearn.svm import SVR
+
     C = trial.suggest_float("C", 1e-1, 1e3, log=True)
     g = trial.suggest_float("gamma", 1e-3, 1.0, log=True)
     return QModel(_scaled(trial, SVR(C=C, gamma=g)), _qcfg(trial, ctx, lut=True))
@@ -212,6 +234,7 @@ def _f_svr(trial, ctx):
 def _f_rffr(trial, ctx):
     from sklearn.kernel_approximation import RBFSampler
     from sklearn.linear_model import Ridge
+
     D = trial.suggest_int("n_components", 4, 64, log=True)
     g = trial.suggest_float("gamma", 1e-2, 2.0, log=True)
     a = trial.suggest_float("alpha", 1e-4, 1e1, log=True)
@@ -228,66 +251,95 @@ def _score_type(trial, prefix="score"):
 @family("conifer_gbdt", requires="conifer")
 def _f_gbdt(trial, ctx):
     from sklearn.ensemble import GradientBoostingClassifier
+
     from .ext.conifer import ConiferModel
-    est = GradientBoostingClassifier(n_estimators=trial.suggest_int("n_estimators", 5, 100, log=True),
-                                     max_depth=trial.suggest_int("max_depth", 1, 5),
-                                     learning_rate=trial.suggest_float("learning_rate", 0.03, 0.5, log=True),
-                                     random_state=ctx.seed)
+
+    est = GradientBoostingClassifier(
+        n_estimators=trial.suggest_int("n_estimators", 5, 100, log=True),
+        max_depth=trial.suggest_int("max_depth", 1, 5),
+        learning_rate=trial.suggest_float("learning_rate", 0.03, 0.5, log=True),
+        random_state=ctx.seed,
+    )
     return ConiferModel(est, str(ctx.input_type), _score_type(trial))
 
 
 @family("conifer_gbdt_reg", task="regress", requires="conifer")
 def _f_gbdtr(trial, ctx):
     from sklearn.ensemble import GradientBoostingRegressor
+
     from .ext.conifer import ConiferModel
-    est = GradientBoostingRegressor(n_estimators=trial.suggest_int("n_estimators", 5, 100, log=True),
-                                    max_depth=trial.suggest_int("max_depth", 1, 5),
-                                    learning_rate=trial.suggest_float("learning_rate", 0.03, 0.5, log=True),
-                                    random_state=ctx.seed)
+
+    est = GradientBoostingRegressor(
+        n_estimators=trial.suggest_int("n_estimators", 5, 100, log=True),
+        max_depth=trial.suggest_int("max_depth", 1, 5),
+        learning_rate=trial.suggest_float("learning_rate", 0.03, 0.5, log=True),
+        random_state=ctx.seed,
+    )
     return ConiferModel(est, str(ctx.input_type), _score_type(trial))
 
 
 @family("conifer_rf", requires="conifer", default=False)
 def _f_rf(trial, ctx):
     from sklearn.ensemble import RandomForestClassifier
+
     from .ext.conifer import ConiferModel
-    est = RandomForestClassifier(n_estimators=trial.suggest_int("n_estimators", 5, 60, log=True),
-                                 max_depth=trial.suggest_int("max_depth", 2, 6), random_state=ctx.seed)
+
+    est = RandomForestClassifier(
+        n_estimators=trial.suggest_int("n_estimators", 5, 60, log=True),
+        max_depth=trial.suggest_int("max_depth", 2, 6),
+        random_state=ctx.seed,
+    )
     return ConiferModel(est, str(ctx.input_type), _score_type(trial))
 
 
 @family("hgq2_mlp", requires="hgq2")
 def _f_hgq(trial, ctx):
     from .ext.hgq2 import HGQ2Classifier
+
     h = trial.suggest_int("hidden", 4, 64, log=True)
     depth = trial.suggest_int("depth", 1, 2)
-    return HGQ2Classifier(hidden=(h,) * depth, input_type=str(ctx.input_type),
-                          beta0=trial.suggest_float("beta0", 1e-7, 1e-4, log=True), epochs=ctx.nn_epochs,
-                          random_state=ctx.seed)
+    return HGQ2Classifier(
+        hidden=(h,) * depth,
+        input_type=str(ctx.input_type),
+        beta0=trial.suggest_float("beta0", 1e-7, 1e-4, log=True),
+        epochs=ctx.nn_epochs,
+        random_state=ctx.seed,
+    )
 
 
 @family("hgq2_mlp_reg", task="regress", requires="hgq2")
 def _f_hgqr(trial, ctx):
     from .ext.hgq2 import HGQ2Regressor
+
     h = trial.suggest_int("hidden", 4, 64, log=True)
-    return HGQ2Regressor(hidden=(h,), input_type=str(ctx.input_type),
-                         beta0=trial.suggest_float("beta0", 1e-7, 1e-4, log=True), epochs=ctx.nn_epochs,
-                         random_state=ctx.seed)
+    return HGQ2Regressor(
+        hidden=(h,),
+        input_type=str(ctx.input_type),
+        beta0=trial.suggest_float("beta0", 1e-7, 1e-4, log=True),
+        epochs=ctx.nn_epochs,
+        random_state=ctx.seed,
+    )
 
 
 @family("qkeras_mlp", requires="qkeras")
 def _f_qk(trial, ctx):
     from .ext.qkeras_v3 import QKerasClassifier
-    return QKerasClassifier(hidden=(trial.suggest_int("hidden", 4, 64, log=True),), input_type=str(ctx.input_type),
-                            weight_bits=trial.suggest_int("weight_bits", 2, 8),
-                            act_bits=trial.suggest_int("act_bits", 3, 10), epochs=ctx.nn_epochs,
-                            random_state=ctx.seed)
+
+    return QKerasClassifier(
+        hidden=(trial.suggest_int("hidden", 4, 64, log=True),),
+        input_type=str(ctx.input_type),
+        weight_bits=trial.suggest_int("weight_bits", 2, 8),
+        act_bits=trial.suggest_int("act_bits", 3, 10),
+        epochs=ctx.nn_epochs,
+        random_state=ctx.seed,
+    )
 
 
 def _requirement_ok(req):
     if req is None:
         return True
     from .ext import available
+
     a = available()
     if req == "qkeras":
         return a["qkeras"] == "qkeras-v3"
@@ -297,8 +349,11 @@ def _requirement_ok(req):
 
 
 def list_families(task=None, available_only=True):
-    return [n for n, f in FAMILIES.items() if (task is None or f["task"] == task)
-            and (not available_only or _requirement_ok(f["requires"]))]
+    return [
+        n
+        for n, f in FAMILIES.items()
+        if (task is None or f["task"] == task) and (not available_only or _requirement_ok(f["requires"]))
+    ]
 
 
 # =====================================================================================
@@ -307,7 +362,7 @@ def list_families(task=None, available_only=True):
 COST_METRICS = {
     "luts": lambda c: c["luts"],
     "brams": lambda c: c.get("brams", 0),
-    "lut_eq": lambda c: c["luts"] + 50 * c["dsps"],      # DSP ~ 50 LUTs
+    "lut_eq": lambda c: c["luts"] + 50 * c["dsps"],  # DSP ~ 50 LUTs
     "dsps": lambda c: c["dsps"],
     "latency": lambda c: c["latency_cycles"],
     "ffs": lambda c: c["ffs"],
@@ -327,8 +382,14 @@ class Candidate:
     error: str | None = None
 
     def row(self, metric):
-        return dict(n=self.number, family=self.family, score=round(self.score, 4), **self.cost,
-                    feasible=self.feasible, params=self.params)
+        return dict(
+            n=self.number,
+            family=self.family,
+            score=round(self.score, 4),
+            **self.cost,
+            feasible=self.feasible,
+            params=self.params,
+        )
 
 
 @dataclass
@@ -347,8 +408,10 @@ class SearchResult:
         pts = [c for c in self.ok if c.feasible]
         front = []
         for c in pts:
-            dominated = any((o.score >= c.score and f(o.cost) <= f(c.cost)) and
-                            (o.score > c.score or f(o.cost) < f(c.cost)) for o in pts)
+            dominated = any(
+                (o.score >= c.score and f(o.cost) <= f(c.cost)) and (o.score > c.score or f(o.cost) < f(c.cost))
+                for o in pts
+            )
             if not dominated:
                 front.append(c)
         return sorted(front, key=lambda c: f(c.cost))
@@ -364,12 +427,15 @@ class SearchResult:
         lines = [hdr, "-" * len(hdr)]
         for c in rows:
             p = ", ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}" for k, v in c.params.items())
-            lines.append(f"{c.number:>4} {c.family:14s} {c.score:7.4f} {c.cost['luts']:>8} {c.cost['ffs']:>8} "
-                         f"{c.cost['dsps']:>5} {c.cost.get('brams', 0):>5} {c.cost['latency_cycles']:>4}  {p}")
+            lines.append(
+                f"{c.number:>4} {c.family:14s} {c.score:7.4f} {c.cost['luts']:>8} {c.cost['ffs']:>8} "
+                f"{c.cost['dsps']:>5} {c.cost.get('brams', 0):>5} {c.cost['latency_cycles']:>4}  {p}"
+            )
         return "\n".join(lines)
 
     def to_dataframe(self):
         import pandas as pd
+
         return pd.DataFrame([c.row(self.cost_metric) for c in self.ok])
 
 
@@ -389,17 +455,54 @@ def _cost_dict(model, cost_params):
     return c.as_dict()
 
 
-def search(X, y, X_val=None, y_val=None, *, input_type="ap_fixed<16,6>", families=None, n_trials: int = 50,
-           budget: dict | None = None, cost_metric: str = "lut_eq", timeout: float | None = None, seed: int = 0,
-           qat_epochs: int = 100, nn_epochs: int = 60, cost_params=None, keep_models: bool = True,
-           use_optuna: bool | None = None, verbose: bool = True) -> SearchResult:
-    """Search model families / hyperparameters / bit widths for the score-vs-cost Pareto front.
+def search(
+    X,
+    y,
+    X_val=None,
+    y_val=None,
+    *,
+    input_type="ap_fixed<16,6>",
+    families=None,
+    n_trials: int = 50,
+    budget: dict | None = None,
+    cost_metric: str = "lut_eq",
+    timeout: float | None = None,
+    seed: int = 0,
+    qat_epochs: int = 100,
+    nn_epochs: int = 60,
+    cost_params=None,
+    keep_models: bool = True,
+    use_optuna: bool | None = None,
+    verbose: bool = True,
+) -> SearchResult:
+    """Search model families, hyperparameters and bit widths for the score-vs-cost Pareto front.
 
-    X, y        training data (float);  X_val, y_val: validation (default: 25% split)
-    input_type  firmware input type shared by every candidate
-    families    list of family names (default: all available for the task)
-    budget      hard limits, e.g. {"luts": 5000, "dsps": 0, "latency": 10}
-    cost_metric 'lut_eq' (LUT + 50*DSP), 'luts', 'dsps', 'latency', 'ffs'
+    Every candidate is trained, scored bit-exactly on validation data and costed with its ``cost()``.
+
+    Args:
+        X: Training inputs (float).
+        y: Training targets; the task (classification or regression) is inferred from them.
+        X_val: Validation inputs (default: a 25 % split of ``X``).
+        y_val: Validation targets.
+        input_type: Firmware input type shared by every candidate.
+        families: Family names to search (default: every default family available for the task;
+            see :func:`~qlearn.list_families`).
+        n_trials: Number of candidates.
+        budget: Hard limits, e.g. ``{"luts": 5000, "dsps": 0, "latency": 10}``; candidates over budget are
+            kept but marked infeasible.
+        cost_metric: ``"lut_eq"`` (LUT + 50 x DSP), ``"luts"``, ``"dsps"``, ``"brams"``, ``"latency"`` or
+            ``"ffs"``.
+        timeout: Stop after this many seconds.
+        seed: Random seed.
+        qat_epochs: QAT epochs for native families.
+        nn_epochs: Training epochs for the neural-network families.
+        cost_params: :class:`~qlearn.CostParams` for the native cost model.
+        keep_models: Keep the fitted models in the result.
+        use_optuna: Use optuna's NSGA-II sampler (default: if optuna is installed); random search otherwise.
+        verbose: Print one line per trial.
+
+    Returns:
+        A ``SearchResult`` with ``pareto``, ``best(**budget)``, ``table()`` and ``to_dataframe()``.
     """
     X = np.asarray(X, dtype=np.float64)
     y = np.asarray(y)
@@ -432,37 +535,58 @@ def search(X, y, X_val=None, y_val=None, *, input_type="ap_fixed<16,6>", familie
                 sc = float(model.score(X_val, y_val))
                 cost = _cost_dict(model, cost_params)
             params = {k: v for k, v in trial.params.items() if k != "family"}
-            c = Candidate(number, fam, params, sc, cost, model if keep_models else None,
-                          _within(cost, budget), time.time() - start)
+            c = Candidate(
+                number,
+                fam,
+                params,
+                sc,
+                cost,
+                model if keep_models else None,
+                _within(cost, budget),
+                time.time() - start,
+            )
         except Exception as e:  # keep searching
             params = {k: v for k, v in trial.params.items() if k != "family"}
-            c = Candidate(number, fam, params, -np.inf, {"luts": 0, "ffs": 0, "dsps": 0, "brams": 0,
-                                                         "latency_cycles": 0},
-                          None, False, time.time() - start, f"{type(e).__name__}: {e}")
+            c = Candidate(
+                number,
+                fam,
+                params,
+                -np.inf,
+                {"luts": 0, "ffs": 0, "dsps": 0, "brams": 0, "latency_cycles": 0},
+                None,
+                False,
+                time.time() - start,
+                f"{type(e).__name__}: {e}",
+            )
             if verbose:
                 print(f"[{number:3d}] {fam:14s} failed: {c.error[:120]}")
         cands.append(c)
         if verbose and c.error is None:
-            print(f"[{number:3d}] {fam:14s} score {c.score:.4f}  {metric(c.cost):>9.0f} {cost_metric}"
-                  f"{'' if c.feasible else '  (over budget)'}  ({c.fit_seconds:.1f}s)")
+            print(
+                f"[{number:3d}] {fam:14s} score {c.score:.4f}  {metric(c.cost):>9.0f} {cost_metric}"
+                f"{'' if c.feasible else '  (over budget)'}  ({c.fit_seconds:.1f}s)"
+            )
         return c
 
     opt = use_optuna
     if opt is None:
         try:
             import optuna  # noqa: F401
+
             opt = True
         except ImportError:
             opt = False
     if opt:
         import optuna
+
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
         def constraints(ft):
             return ft.user_attrs.get("constraint", (0.0,))
 
-        sampler = optuna.samplers.NSGAIISampler(seed=seed, constraints_func=constraints if budget else None,
-                                                population_size=max(8, min(30, n_trials // 3)))
+        sampler = optuna.samplers.NSGAIISampler(
+            seed=seed, constraints_func=constraints if budget else None, population_size=max(8, min(30, n_trials // 3))
+        )
         study = optuna.create_study(directions=["maximize", "minimize"], sampler=sampler)
 
         def objective(trial):
@@ -470,8 +594,13 @@ def search(X, y, X_val=None, y_val=None, *, input_type="ap_fixed<16,6>", familie
             if c.error is not None:
                 raise optuna.TrialPruned()
             if budget:
-                viol = max([(c.cost.get({"latency": "latency_cycles"}.get(k, k), 0) - v) / max(v, 1)
-                            for k, v in budget.items()] + [-1.0])
+                viol = max(
+                    [
+                        (c.cost.get({"latency": "latency_cycles"}.get(k, k), 0) - v) / max(v, 1)
+                        for k, v in budget.items()
+                    ]
+                    + [-1.0]
+                )
                 trial.set_user_attr("constraint", (viol,))
             return c.score, float(metric(c.cost))
 

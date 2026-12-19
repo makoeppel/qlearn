@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from qlearn.fixed import FixedType, requant, shift_round, apply_overflow, type_for_value_range
+
+from qlearn.fixed import FixedType, apply_overflow, requant, shift_round, type_for_value_range
 
 
 def test_parse_and_props():
@@ -16,7 +17,7 @@ def test_parse_and_props():
 def test_shift_round_matches_float(mode):
     c = np.arange(-1000, 1000)
     for s in range(1, 6):
-        v = c / 2.0 ** s
+        v = c / 2.0**s
         ref = {"RND": np.floor(v + 0.5), "TRN": np.floor(v), "RND_CONV": np.rint(v)}[mode]
         assert np.array_equal(shift_round(c, s, mode), ref.astype(np.int64))
     assert np.array_equal(shift_round(c, -3, mode), c * 8)
@@ -41,6 +42,6 @@ def test_quantize_float_and_type_for_range():
 
 def test_requant_frac_change():
     t_out = FixedType(8, 2, True)
-    c = np.array([0, 3, 4, 5, 6, -5, -6, 1000])          # frac 3
+    c = np.array([0, 3, 4, 5, 6, -5, -6, 1000])  # frac 3
     r = requant(c, 3, t_out, "RND", "SAT")
     assert list(r) == [0, 2, 2, 3, 3, -2, -3, 127]

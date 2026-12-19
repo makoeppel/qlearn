@@ -1,4 +1,18 @@
-# qlearn
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/makoeppel/qlearn/main/docs/source/_static/qlearn_logo_dark.svg">
+    <img src="https://raw.githubusercontent.com/makoeppel/qlearn/main/docs/source/_static/qlearn_logo.svg" alt="qlearn" width="420">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/qlearn/"><img src="https://img.shields.io/pypi/v/qlearn.svg" alt="PyPI"></a>
+  <a href="https://pypi.org/project/qlearn/"><img src="https://img.shields.io/pypi/pyversions/qlearn.svg" alt="Python versions"></a>
+  <a href="https://github.com/makoeppel/qlearn/actions/workflows/ci.yml"><img src="https://github.com/makoeppel/qlearn/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://qlearn.readthedocs.io"><img src="https://readthedocs.org/projects/qlearn/badge/?version=latest" alt="Documentation"></a>
+  <a href="https://github.com/makoeppel/qlearn/tree/python-coverage-comment-action-data"><img src="https://raw.githubusercontent.com/makoeppel/qlearn/python-coverage-comment-action-data/badge.svg" alt="Coverage"></a>
+  <a href="https://github.com/makoeppel/qlearn/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+</p>
 
 Quantization-aware scikit-learn models for FPGAs and edge devices, with a
 hardware-aware AutoML search.
@@ -16,20 +30,23 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.naive_bayes import GaussianNB
 from qlearn import QModel, QConfig
 
-qm = QModel(make_pipeline(StandardScaler(), GaussianNB()),
-            QConfig(input_type="ap_fixed<12,4>", weight_bits=4, act_bits=10),
-            qat=True).fit(X_train, y_train)
+qm = QModel(
+    make_pipeline(StandardScaler(), GaussianNB()),
+    QConfig(input_type="ap_fixed<12,4>", weight_bits=4, act_bits=10),
+    qat=True,
+).fit(X_train, y_train)
 
-qm.score(X_test, y_test)          # bit-exact with the firmware
-print(qm.summary())               # IR, types, estimated LUT/FF/DSP/latency
-qm.export("vhdl", "fw/")          # or "hls", "c", "json"
+qm.score(X_test, y_test)  # bit-exact with the firmware
+print(qm.summary())  # IR, types, estimated LUT/FF/DSP/latency
+qm.export("vhdl", "fw/")  # or "hls", "c", "json"
 qm.verify(X_test, ("c", "vhdl"))  # compile/simulate and compare with the emulator
 ```
 
 ```python
 from qlearn import search
+
 res = search(X, y, input_type="ap_fixed<12,4>", budget={"luts": 5000, "latency": 12}, n_trials=80)
-print(res.table())                # Pareto front: score vs LUT-equivalents
+print(res.table())  # Pareto front: score vs LUT-equivalents
 best = res.best(luts=2000).model  # QModel / ConiferModel / HGQ2Classifier ...
 best.export("vhdl", "fw/")
 ```
@@ -100,8 +117,8 @@ naming the adapter to use instead.
   `qkeras` compatibility package, which overwrites qkeras-v3's files.
   `qlearn.ext.available()` reports which one owns `qkeras`. Use two
   environments if you need both.
-* hgq2 0.2.0 breaks with keras 3.16 (`standardize_dtype` import). Pin
-  `keras==3.15.1`.
+* hgq2 0.2.0 breaks with keras 3.16 (`standardize_dtype` import); the `hgq2` extra
+  pins `keras>=3.15,<3.16`.
 * conifer's pip wheel lacks its git-submodule headers. Run
   `qlearn.ext.conifer.env_check()`; it prints how to link the Xilinx `ap_types`
   (hls4ml ships them) and `nlohmann/json.hpp`, and you also need `pip install pybind11`.
@@ -114,14 +131,15 @@ naming the adapter to use instead.
 
 ## Installation
 
+qlearn needs Python 3.11 or newer.
+
 ```bash
-pip install -e .                       # core: numpy, scipy, scikit-learn
-pip install -e ".[automl]"             # + optuna (NSGA-II); random search without it
-pip install -e ".[trees]"              # + conifer, pybind11
-pip install -e ".[hgq2]"               # + hgq2, hls4ml, keras==3.15.1, jax
-pip install -e ".[qkeras]"             # + qkeras-v3[jax], jax, keras-tuner   (separate env from hgq2!)
+pip install qlearn                     # core: numpy, scipy, scikit-learn
+pip install "qlearn[automl]"           # + optuna (NSGA-II); random search without it
+pip install "qlearn[trees]"            # + conifer, pybind11
+pip install "qlearn[hgq2]"             # + hgq2, hls4ml, keras 3.15, jax
+pip install "qlearn[qkeras]"           # + qkeras-v3[jax], jax, keras-tuner   (separate env from hgq2!)
 pip install "hls4ml @ git+https://github.com/fastmachinelearning/hls4ml.git"   # qkeras-v3 -> hls4ml + estimates
-pip install -e ".[dev]"                # + pytest
 ```
 
 Toolchain for verification: `gcc` (C), `g++` plus `ap_int.h` (HLS; taken from
@@ -174,8 +192,26 @@ have a few synthesis reports, calibrate it with
   (checked; reduce widths if hit).
 * Weights use per-tensor power-of-two scales.
 
-## Tests
+## Documentation
+
+Full documentation, including the user guide and the API reference, is at
+[qlearn.readthedocs.io](https://qlearn.readthedocs.io).
+
+## Contributing and development
 
 ```bash
-pytest -q tests                 # ~450 tests; C/HLS/VHDL tests skip without gcc/ap_types/ghdl
+git clone https://github.com/makoeppel/qlearn.git && cd qlearn
+pip install -e ".[dev,automl]"
+pytest -rs                      # C/HLS/VHDL tests skip without gcc / ap_types / ghdl
 ```
+
+See [CONTRIBUTING.md](https://github.com/makoeppel/qlearn/blob/main/CONTRIBUTING.md) for the
+development setup, the adapter environments and the pull-request guidelines, and
+[CHANGELOG.md](https://github.com/makoeppel/qlearn/blob/main/CHANGELOG.md) for the release history.
+
+## Citation and license
+
+If you use qlearn, please cite it as given in
+[CITATION.cff](https://github.com/makoeppel/qlearn/blob/main/CITATION.cff).
+qlearn is released under the
+[Apache License 2.0](https://github.com/makoeppel/qlearn/blob/main/LICENSE).

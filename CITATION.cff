@@ -14,9 +14,9 @@ url: "https://qlearn.readthedocs.io"
 keywords:
   - quantization
   - quantization-aware training
-  - autoML
-  - Keras
-  - HGQ
+  - AutoML
   - scikit-learn
   - FPGA
+  - high-level synthesis
+  - VHDL
   - hls4ml

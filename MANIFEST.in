@@ -1,0 +1,4 @@
+include CHANGELOG.md CITATION.cff CONTRIBUTING.md
+graft examples
+graft tests
+prune docs/build

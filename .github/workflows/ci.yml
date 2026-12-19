@@ -1,0 +1,201 @@
+name: CI tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Xilinx ap_int.h for the bit-exactness tests of the HLS backend
+  AP_TYPES_REPO: https://github.com/Xilinx/HLS_arbitrary_Precision_Types.git
+
+jobs:
+  tests:
+    name: Core tests - Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install the C, HLS and VHDL toolchain (gcc, g++, ap_types, GHDL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc g++ ghdl
+          git clone --depth 1 "$AP_TYPES_REPO" "$RUNNER_TEMP/ap_types"
+          echo "QLEARN_AP_INCLUDE=$RUNNER_TEMP/ap_types/include" >> "$GITHUB_ENV"
+
+      - name: Install qlearn
+        run: |
+          python -m pip install --upgrade pip
+          # Editable install: coverage must measure the files that the tests import
+          pip install -e ".[dev,automl]"
+
+      - name: Run tests
+        # -rs lists skipped tests: a missing tool skips the bit-exactness tests instead of failing them
+        run: pytest -rs --cov=qlearn --cov-report=term
+
+      - name: Coverage table in the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          echo "### Coverage: Python ${{ matrix.python-version }}" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep coverage data for the combined report
+        if: ${{ !cancelled() }}
+        run: mv .coverage ".coverage.core-py${{ matrix.python-version }}"
+
+      - name: Upload coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-core-py${{ matrix.python-version }}
+          path: .coverage.*
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  adapters:
+    name: Adapter tests - ${{ matrix.adapter }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - adapter: conifer
+            extras: "dev,trees"
+            tests: "tests/test_ext.py -k conifer"
+          - adapter: hgq2
+            extras: "dev,hgq2"
+            tests: "tests/test_ext.py -k hgq2"
+          # hgq2 ships its own `qkeras` package, so qkeras-v3 is tested in a separate job
+          - adapter: qkeras-v3
+            extras: "dev,qkeras"
+            tests: "tests/test_ext.py -k 'qkeras or formula'"
+    env:
+      KERAS_BACKEND: jax
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install qlearn with the ${{ matrix.adapter }} extra
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[${{ matrix.extras }}]"
+
+      - name: conifer C++ headers (missing from conifer's wheel)
+        if: matrix.adapter == 'conifer'
+        run: |
+          CONIFER=$(python -c "import conifer, os; print(os.path.dirname(conifer.__file__))")
+          git clone --depth 1 "$AP_TYPES_REPO" "$RUNNER_TEMP/ap_types"
+          mkdir -p "$RUNNER_TEMP/json/nlohmann" "$CONIFER/external/json" "$CONIFER/external/ap_types"
+          curl -sSfL https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp \
+            -o "$RUNNER_TEMP/json/nlohmann/json.hpp"
+          ln -sfn "$RUNNER_TEMP/json" "$CONIFER/external/json/include"
+          ln -sfn "$RUNNER_TEMP/ap_types/include" "$CONIFER/external/ap_types/include"
+          python -c "from qlearn.ext.conifer import env_check; r = env_check(); print(r); assert r['ok']"
+
+      - name: hls4ml with the Keras-3 QKeras converter
+        if: matrix.adapter == 'qkeras-v3'
+        run: |
+          pip install "hls4ml @ git+https://github.com/fastmachinelearning/hls4ml.git"
+          # qkeras-v3 imports `six` without declaring it (TensorFlow used to provide it)
+          pip install six
+
+      - name: Show versions
+        run: python -m pip freeze | sort
+
+      - name: Run tests
+        run: pytest -rs ${{ matrix.tests }} --cov=qlearn --cov-report=term
+
+      - name: Keep coverage data for the combined report
+        if: ${{ !cancelled() }}
+        run: mv .coverage ".coverage.${{ matrix.adapter }}"
+
+      - name: Upload coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.adapter }}
+          path: .coverage.*
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  coverage:
+    name: Coverage (all jobs combined)
+    needs: [tests, adapters]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # the badge is stored on the python-coverage-comment-action-data branch
+      pull-requests: write   # coverage comment on pull requests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Combine coverage data
+        run: |
+          python -m pip install "coverage[toml]"
+          coverage combine
+          echo "### Coverage: all jobs combined" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Coverage comment and badge
+        uses: py-cov-action/python-coverage-comment-action@v3
+        with:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install ruff
+        run: pip install "ruff==0.17.8"
+      - name: Ruff check
+        run: ruff check --output-format=github .
+      - name: Ruff format
+        run: ruff format --check .
+
+  package:
+    name: Build and check the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check --strict dist/*
+      - name: Install the wheel and run an example
+        run: |
+          pip install dist/*.whl
+          cd examples && python quickstart.py

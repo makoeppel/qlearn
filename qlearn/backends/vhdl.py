@@ -6,16 +6,34 @@ are registered at every level.  ``out_valid`` follows ``in_valid`` after
 ``LATENCY`` cycles.  The design is bit-exact with ``QGraph.forward_codes``.
 Plain VHDL-93 + numeric_std in the design; the testbench uses textio.
 """
+
 from __future__ import annotations
 
 import json
 import math
 import os
+
 import numpy as np
 
 from ..fixed import FixedType, bits_for_range
-from ..ir import (QAffine, QRequant, QReLU, QBinarize, QPoly2, QDistance, QLut, QArgMax, QArgMin, QThreshold,
-                  QTopKVote, QTopKMean, QOvoVote, QOutput, QGraph, FOvoVote)
+from ..ir import (
+    FOvoVote,
+    QAffine,
+    QArgMax,
+    QArgMin,
+    QBinarize,
+    QDistance,
+    QGraph,
+    QLut,
+    QOutput,
+    QOvoVote,
+    QPoly2,
+    QReLU,
+    QRequant,
+    QThreshold,
+    QTopKMean,
+    QTopKVote,
+)
 
 _MODE = {"TRN": 0, "RND": 1, "RND_CONV": 2}
 _OVF = {"SAT": 0, "WRAP": 1}
@@ -101,7 +119,7 @@ def _raw(t: FixedType) -> int:
 
 def _slit(v: int, w: int) -> str:
     v = int(v)
-    if -(2 ** 31) < v < 2 ** 31 - 1 and w <= 64:
+    if -(2**31) < v < 2**31 - 1 and w <= 64:
         return f"to_signed({v}, {w})"
     bits = format(v & ((1 << w) - 1), f"0{w}b")
     return f'signed\'("{bits}")'
@@ -144,11 +162,16 @@ class _V:
         for r in np.asarray(M):
             rows.append("(" + ", ".join(f"{i} => {_slit(v, w)}" for i, v in enumerate(r)) + ")")
         body = ",\n    ".join(f"{i} => {r}" for i, r in enumerate(rows))
-        self.decls.append(f"  constant {name} : {self.arr2(w)}(0 to {M.shape[0] - 1}, 0 to {M.shape[1] - 1}) := (\n    {body});")
+        self.decls.append(
+            f"  constant {name} : {self.arr2(w)}(0 to {M.shape[0] - 1}, 0 to {M.shape[1] - 1}) := (\n    {body});"
+        )
 
     def proc(self, lines):
-        self.procs.append("  process(clk)\n  begin\n    if rising_edge(clk) then\n" +
-                          "\n".join("      " + l for l in lines) + "\n    end if;\n  end process;")
+        self.procs.append(
+            "  process(clk)\n  begin\n    if rising_edge(clk) then\n"
+            + "\n".join("      " + l for l in lines)
+            + "\n    end if;\n  end process;"
+        )
 
     # ---- reduction trees -----------------------------------------------------------
     def sum_tree_2d(self, src, rows, n, w, prefix):
@@ -158,8 +181,12 @@ class _V:
             nxt_cnt = (cnt + 1) // 2
             nm = f"{prefix}_l{lvl}"
             self.sig2(nm, w, rows, nxt_cnt)
-            body = [f"for o in 0 to {rows - 1} loop", f"  for j in 0 to {cnt // 2 - 1} loop",
-                    f"    {nm}(o, j) <= {cur}(o, 2*j) + {cur}(o, 2*j+1);", "  end loop;"]
+            body = [
+                f"for o in 0 to {rows - 1} loop",
+                f"  for j in 0 to {cnt // 2 - 1} loop",
+                f"    {nm}(o, j) <= {cur}(o, 2*j) + {cur}(o, 2*j+1);",
+                "  end loop;",
+            ]
             if cnt % 2:
                 body.append(f"  {nm}(o, {nxt_cnt - 1}) <= {cur}(o, {cnt - 1});")
             body.append("end loop;")
@@ -175,18 +202,29 @@ class _V:
         self.sig(vi, w, n)
         self.decls.append(f"  type {prefix}_idx_t is array (natural range <>) of unsigned({iw - 1} downto 0);")
         self.decls.append(f"  signal {ii} : {prefix}_idx_t(0 to {n - 1});")
-        self.proc([f"for j in 0 to {n - 1} loop", f"  {vi}(j) <= {src}(j);",
-                   f"  {ii}(j) <= to_unsigned(j, {iw});", "end loop;"])
+        self.proc(
+            [
+                f"for j in 0 to {n - 1} loop",
+                f"  {vi}(j) <= {src}(j);",
+                f"  {ii}(j) <= to_unsigned(j, {iw});",
+                "end loop;",
+            ]
+        )
         cur_v, cur_i, cnt, lvl = vi, ii, n, 1
         while cnt > 1:
             nc = (cnt + 1) // 2
             nv, ni = f"{prefix}_v{lvl}", f"{prefix}_i{lvl}"
             self.sig(nv, w, nc)
             self.decls.append(f"  signal {ni} : {prefix}_idx_t(0 to {nc - 1});")
-            body = [f"for j in 0 to {cnt // 2 - 1} loop",
-                    f"  if {cur_v}(2*j+1) {cmp} {cur_v}(2*j) then",
-                    f"    {nv}(j) <= {cur_v}(2*j+1); {ni}(j) <= {cur_i}(2*j+1);",
-                    "  else", f"    {nv}(j) <= {cur_v}(2*j); {ni}(j) <= {cur_i}(2*j);", "  end if;", "end loop;"]
+            body = [
+                f"for j in 0 to {cnt // 2 - 1} loop",
+                f"  if {cur_v}(2*j+1) {cmp} {cur_v}(2*j) then",
+                f"    {nv}(j) <= {cur_v}(2*j+1); {ni}(j) <= {cur_i}(2*j+1);",
+                "  else",
+                f"    {nv}(j) <= {cur_v}(2*j); {ni}(j) <= {cur_i}(2*j);",
+                "  end if;",
+                "end loop;",
+            ]
             if cnt % 2:
                 body.append(f"{nv}({nc - 1}) <= {cur_v}({cnt - 1}); {ni}({nc - 1}) <= {cur_i}({cnt - 1});")
             self.proc(body)
@@ -212,24 +250,38 @@ class _V:
                 self.const1(f"{p}_B", op.b, bw)
                 prod = f"{p}_p"
                 self.sig2(prod, aw, no, ni + 1)
-                self.proc([f"for o in 0 to {no - 1} loop", f"  for i in 0 to {ni - 1} loop",
-                           f"    {prod}(o, i) <= resize({x}(i) * {p}_W(o, i), {aw});", "  end loop;",
-                           f"  {prod}(o, {ni}) <= resize({p}_B(o), {aw});", "end loop;"])
+                self.proc(
+                    [
+                        f"for o in 0 to {no - 1} loop",
+                        f"  for i in 0 to {ni - 1} loop",
+                        f"    {prod}(o, i) <= resize({x}(i) * {p}_W(o, i), {aw});",
+                        "  end loop;",
+                        f"  {prod}(o, {ni}) <= resize({p}_B(o), {aw});",
+                        "end loop;",
+                    ]
+                )
                 s, lv = self.sum_tree_2d(prod, no, ni + 1, aw, f"{p}_t")
                 self.latency += 1 + lv
                 acc = f"{p}_acc"
                 if op.requantizes:
                     ow = _raw(op.out_type)
                     self.sig(f"{p}_y", ow, no)
-                    self.proc([f"for o in 0 to {no - 1} loop",
-                               f"  {p}_y(o) <= ql_requant({s}(o, 0), {op.acc_type.frac - op.out_type.frac}, "
-                               f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
-                               f"{str(op.out_type.signed).lower()});", "end loop;"])
+                    self.proc(
+                        [
+                            f"for o in 0 to {no - 1} loop",
+                            f"  {p}_y(o) <= ql_requant({s}(o, 0), {op.acc_type.frac - op.out_type.frac}, "
+                            f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
+                            f"{str(op.out_type.signed).lower()});",
+                            "end loop;",
+                        ]
+                    )
                     self.latency += 1
                     x, xw, n = f"{p}_y", ow, no
                 else:
                     self.sig(acc, aw, no)
-                    self.procs.append(f"  {acc}_g: for o in 0 to {no - 1} generate\n    {acc}(o) <= {s}(o, 0);\n  end generate;")
+                    self.procs.append(
+                        f"  {acc}_g: for o in 0 to {no - 1} generate\n    {acc}(o) <= {s}(o, 0);\n  end generate;"
+                    )
                     x, xw, n = acc, aw, no
             elif isinstance(op, QRequant):
                 ow = _raw(op.out_type)
@@ -237,12 +289,17 @@ class _V:
                 v = f"{x}(i)"
                 body = [f"for i in 0 to {op.n - 1} loop"]
                 if op.relu:
-                    body += [f"  if {x}(i) < 0 then {p}_y(i) <= (others => '0'); else",
-                             f"  {p}_y(i) <= ql_requant({v}, {op.in_type.frac - op.out_type.frac}, {_MODE[op.rounding]}, "
-                             f"{_OVF[op.overflow]}, {op.out_type.width}, {str(op.out_type.signed).lower()});", "  end if;"]
+                    body += [
+                        f"  if {x}(i) < 0 then {p}_y(i) <= (others => '0'); else",
+                        f"  {p}_y(i) <= ql_requant({v}, {op.in_type.frac - op.out_type.frac}, {_MODE[op.rounding]}, "
+                        f"{_OVF[op.overflow]}, {op.out_type.width}, {str(op.out_type.signed).lower()});",
+                        "  end if;",
+                    ]
                 else:
-                    body += [f"  {p}_y(i) <= ql_requant({v}, {op.in_type.frac - op.out_type.frac}, {_MODE[op.rounding]}, "
-                             f"{_OVF[op.overflow]}, {op.out_type.width}, {str(op.out_type.signed).lower()});"]
+                    body += [
+                        f"  {p}_y(i) <= ql_requant({v}, {op.in_type.frac - op.out_type.frac}, {_MODE[op.rounding]}, "
+                        f"{_OVF[op.overflow]}, {op.out_type.width}, {str(op.out_type.signed).lower()});"
+                    ]
                 body.append("end loop;")
                 self.proc(body)
                 self.latency += 1
@@ -250,17 +307,28 @@ class _V:
             elif isinstance(op, QReLU):
                 ow = _raw(op.out_type)
                 self.sig(f"{p}_y", ow, op.n)
-                self.proc([f"for i in 0 to {op.n - 1} loop", f"  if {x}(i) < 0 then {p}_y(i) <= (others => '0');",
-                           f"  else {p}_y(i) <= resize({x}(i), {ow}); end if;", "end loop;"])
+                self.proc(
+                    [
+                        f"for i in 0 to {op.n - 1} loop",
+                        f"  if {x}(i) < 0 then {p}_y(i) <= (others => '0');",
+                        f"  else {p}_y(i) <= resize({x}(i), {ow}); end if;",
+                        "end loop;",
+                    ]
+                )
                 self.latency += 1
                 x, xw = f"{p}_y", ow
             elif isinstance(op, QBinarize):
                 tw = max(xw, _w_of(int(op.t.min()), int(op.t.max())))
                 self.const1(f"{p}_T", op.t, tw)
                 self.sig(f"{p}_y", 2, len(op.t))
-                self.proc([f"for i in 0 to {len(op.t) - 1} loop",
-                           f"  if resize({x}(i), {tw}) > {p}_T(i) then {p}_y(i) <= to_signed(1, 2);",
-                           f"  else {p}_y(i) <= to_signed(0, 2); end if;", "end loop;"])
+                self.proc(
+                    [
+                        f"for i in 0 to {len(op.t) - 1} loop",
+                        f"  if resize({x}(i), {tw}) > {p}_T(i) then {p}_y(i) <= to_signed(1, 2);",
+                        f"  else {p}_y(i) <= to_signed(0, 2); end if;",
+                        "end loop;",
+                    ]
+                )
                 self.latency += 1
                 x, xw, n = f"{p}_y", 2, len(op.t)
             elif isinstance(op, QPoly2):
@@ -268,8 +336,11 @@ class _V:
                 pairs = op.pairs()
                 self.sig(f"{p}_p", pw, op.n_out)
                 f = op.in_type.frac
-                body = [f"for i in 0 to {op.n_in - 1} loop",
-                        f"  {p}_p(i) <= shift_left(resize({x}(i), {pw}), {f});", "end loop;"]
+                body = [
+                    f"for i in 0 to {op.n_in - 1} loop",
+                    f"  {p}_p(i) <= shift_left(resize({x}(i), {pw}), {f});",
+                    "end loop;",
+                ]
                 for j, (a, b) in enumerate(pairs):
                     body.append(f"{p}_p({op.n_in + j}) <= resize({x}({a}) * {x}({b}), {pw});")
                 self.proc(body)
@@ -278,10 +349,15 @@ class _V:
                 if op.out_type != op.prod_type:
                     ow = _raw(op.out_type)
                     self.sig(f"{p}_y", ow, n)
-                    self.proc([f"for i in 0 to {n - 1} loop",
-                               f"  {p}_y(i) <= ql_requant({x}(i), {op.prod_type.frac - op.out_type.frac}, "
-                               f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
-                               f"{str(op.out_type.signed).lower()});", "end loop;"])
+                    self.proc(
+                        [
+                            f"for i in 0 to {n - 1} loop",
+                            f"  {p}_y(i) <= ql_requant({x}(i), {op.prod_type.frac - op.out_type.frac}, "
+                            f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
+                            f"{str(op.out_type.signed).lower()});",
+                            "end loop;",
+                        ]
+                    )
                     self.latency += 1
                     x, xw = f"{p}_y", ow
             elif isinstance(op, QDistance):
@@ -291,33 +367,62 @@ class _V:
                 self.const2(f"{p}_C", op.C, dw)
                 self.sig2(f"{p}_d", dw, m, ni)
                 self.sig2(f"{p}_e", aw, m, ni)
-                self.proc([f"for j in 0 to {m - 1} loop", f"  for i in 0 to {ni - 1} loop",
-                           f"    {p}_d(j, i) <= resize({x}(i), {dw}) - {p}_C(j, i);", "  end loop;", "end loop;"])
-                term = (f"resize({p}_d(j, i) * {p}_d(j, i), {aw})" if op.metric == "l2sq"
-                        else f"resize(abs({p}_d(j, i)), {aw})")
-                self.proc([f"for j in 0 to {m - 1} loop", f"  for i in 0 to {ni - 1} loop",
-                           f"    {p}_e(j, i) <= {term};", "  end loop;", "end loop;"])
+                self.proc(
+                    [
+                        f"for j in 0 to {m - 1} loop",
+                        f"  for i in 0 to {ni - 1} loop",
+                        f"    {p}_d(j, i) <= resize({x}(i), {dw}) - {p}_C(j, i);",
+                        "  end loop;",
+                        "end loop;",
+                    ]
+                )
+                term = (
+                    f"resize({p}_d(j, i) * {p}_d(j, i), {aw})"
+                    if op.metric == "l2sq"
+                    else f"resize(abs({p}_d(j, i)), {aw})"
+                )
+                self.proc(
+                    [
+                        f"for j in 0 to {m - 1} loop",
+                        f"  for i in 0 to {ni - 1} loop",
+                        f"    {p}_e(j, i) <= {term};",
+                        "  end loop;",
+                        "end loop;",
+                    ]
+                )
                 s, lv = self.sum_tree_2d(f"{p}_e", m, ni, aw, f"{p}_t")
                 self.latency += 2 + lv
                 if op.out_type != op.acc_type:
                     ow = _raw(op.out_type)
                     self.sig(f"{p}_y", ow, m)
-                    self.proc([f"for j in 0 to {m - 1} loop",
-                               f"  {p}_y(j) <= ql_requant({s}(j, 0), {op.acc_type.frac - op.out_type.frac}, "
-                               f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
-                               f"{str(op.out_type.signed).lower()});", "end loop;"])
+                    self.proc(
+                        [
+                            f"for j in 0 to {m - 1} loop",
+                            f"  {p}_y(j) <= ql_requant({s}(j, 0), {op.acc_type.frac - op.out_type.frac}, "
+                            f"{_MODE[op.rounding]}, {_OVF[op.overflow]}, {op.out_type.width}, "
+                            f"{str(op.out_type.signed).lower()});",
+                            "end loop;",
+                        ]
+                    )
                     self.latency += 1
                     x, xw, n = f"{p}_y", ow, m
                 else:
                     self.sig(f"{p}_acc", aw, m)
-                    self.procs.append(f"  {p}_g: for j in 0 to {m - 1} generate\n    {p}_acc(j) <= {s}(j, 0);\n  end generate;")
+                    self.procs.append(
+                        f"  {p}_g: for j in 0 to {m - 1} generate\n    {p}_acc(j) <= {s}(j, 0);\n  end generate;"
+                    )
                     x, xw, n = f"{p}_acc", aw, m
             elif isinstance(op, QLut):
                 ow = _raw(op.out_type)
                 self.const1(f"{p}_L", op.table, ow)
                 self.sig(f"{p}_y", ow, op.n)
-                self.proc([f"for i in 0 to {op.n - 1} loop",
-                           f"  {p}_y(i) <= {p}_L(to_integer({x}(i)) - ({op.in_type.lo}));", "end loop;"])
+                self.proc(
+                    [
+                        f"for i in 0 to {op.n - 1} loop",
+                        f"  {p}_y(i) <= {p}_L(to_integer({x}(i)) - ({op.in_type.lo}));",
+                        "end loop;",
+                    ]
+                )
                 self.latency += 1
                 x, xw = f"{p}_y", ow
             elif isinstance(op, (QArgMax, QArgMin)):
@@ -327,8 +432,11 @@ class _V:
                     pc = np.asarray(op.proto_class)
                     cw = max(1, math.ceil(math.log2(max(int(pc.max()) + 1, 2))))
                     self.decls.append(f"  type {p}_pc_t is array (natural range <>) of unsigned({cw - 1} downto 0);")
-                    self.decls.append(f"  constant {p}_PC : {p}_pc_t(0 to {len(pc) - 1}) := (" +
-                                      ", ".join(f"{i} => to_unsigned({int(v)}, {cw})" for i, v in enumerate(pc)) + ");")
+                    self.decls.append(
+                        f"  constant {p}_PC : {p}_pc_t(0 to {len(pc) - 1}) := ("
+                        + ", ".join(f"{i} => to_unsigned({int(v)}, {cw})" for i, v in enumerate(pc))
+                        + ");"
+                    )
                     self.decls.append(f"  signal {p}_cls : unsigned({cw - 1} downto 0);")
                     self.proc([f"{p}_cls <= {p}_PC(to_integer({idx}));"])
                     self.latency += 1
@@ -337,7 +445,7 @@ class _V:
                     out_kind = ("class", idx, iw)
             elif isinstance(op, QThreshold):
                 self.decls.append(f"  signal {p}_cls : unsigned(0 downto 0);")
-                self.proc([f"if {x}(0) > 0 then {p}_cls <= \"1\"; else {p}_cls <= \"0\"; end if;"])
+                self.proc([f'if {x}(0) > 0 then {p}_cls <= "1"; else {p}_cls <= "0"; end if;'])
                 self.latency += 1
                 out_kind = ("class", f"{p}_cls", 1)
             elif isinstance(op, QOvoVote):
@@ -345,8 +453,13 @@ class _V:
                 pairs = FOvoVote(K).pairs()
                 vw = max(1, math.ceil(math.log2(K))) + 1
                 self.decls.append(f"  signal {p}_win : std_logic_vector(0 to {len(pairs) - 1});")
-                self.proc([f"for q in 0 to {len(pairs) - 1} loop",
-                           f"  if {x}(q) > 0 then {p}_win(q) <= '1'; else {p}_win(q) <= '0'; end if;", "end loop;"])
+                self.proc(
+                    [
+                        f"for q in 0 to {len(pairs) - 1} loop",
+                        f"  if {x}(q) > 0 then {p}_win(q) <= '1'; else {p}_win(q) <= '0'; end if;",
+                        "end loop;",
+                    ]
+                )
                 self.sig(f"{p}_votes", vw, K)
                 body = ["for c in 0 to 0 loop end loop;"]
                 for c in range(K):
@@ -357,7 +470,10 @@ class _V:
                         elif j == c:
                             terms.append(f"b2s(not {p}_win({q}))")
                     body.append(f"{p}_votes({c}) <= " + (" + ".join(terms) if terms else f"to_signed(0, {vw})") + ";")
-                self.decls.append(f"  function b2s(b : std_logic) return signed is begin if b = '1' then return to_signed(1, {vw}); else return to_signed(0, {vw}); end if; end function;")
+                self.decls.append(
+                    f"  function b2s(b : std_logic) return signed is begin if b = '1' then return to_signed(1, {vw}); "
+                    f"else return to_signed(0, {vw}); end if; end function;"
+                )
                 self.proc(body[1:])
                 idx, _, lv, iw = self.arg_tree(f"{p}_votes", K, vw, f"{p}_am", "max")
                 self.latency += 2 + lv
@@ -374,8 +490,13 @@ class _V:
                 tw = _w_of(int(T.min()), int(T.max()))
                 self.const2(f"{p}_TGT", T, tw)
                 self.sig(f"{p}_y", tw, T.shape[1])
-                self.proc([f"for o in 0 to {T.shape[1] - 1} loop", f"  {p}_y(o) <= {p}_TGT(to_integer({idx}), o);",
-                           "end loop;"])
+                self.proc(
+                    [
+                        f"for o in 0 to {T.shape[1] - 1} loop",
+                        f"  {p}_y(o) <= {p}_TGT(to_integer({idx}), o);",
+                        "end loop;",
+                    ]
+                )
                 self.latency += lv + 1
                 out_kind = ("data", f"{p}_y", tw, T.shape[1])
             elif isinstance(op, QOutput):
@@ -389,8 +510,11 @@ class _V:
         pc = np.asarray(op.proto_class)
         cw = max(1, math.ceil(math.log2(max(int(pc.max()) + 1, 2))))
         self.decls.append(f"  type {p}_pc_t is array (natural range <>) of unsigned({cw - 1} downto 0);")
-        self.decls.append(f"  constant {p}_PC : {p}_pc_t(0 to {len(pc) - 1}) := (" +
-                          ", ".join(f"{i} => to_unsigned({int(v)}, {cw})" for i, v in enumerate(pc)) + ");")
+        self.decls.append(
+            f"  constant {p}_PC : {p}_pc_t(0 to {len(pc) - 1}) := ("
+            + ", ".join(f"{i} => to_unsigned({int(v)}, {cw})" for i, v in enumerate(pc))
+            + ");"
+        )
         self.decls.append(f"  signal {p}_cls : unsigned({cw - 1} downto 0);")
         self.proc([f"{p}_cls <= {p}_PC(to_integer({idx}));"])
         self.latency += lv + 1
@@ -412,33 +536,77 @@ def write_vhdl(g: QGraph, out_dir: str, name: str = "qmodel", testbench: bool = 
     else:
         _, osig, ow, nout = out
         port_out = f"    out_data  : out std_logic_vector({nout * ow - 1} downto 0)"
-        assign_out = (f"  out_g: for o in 0 to {nout - 1} generate\n"
-                      f"    out_data((o+1)*{ow}-1 downto o*{ow}) <= std_logic_vector({osig}(o));\n  end generate;")
+        assign_out = (
+            f"  out_g: for o in 0 to {nout - 1} generate\n"
+            f"    out_data((o+1)*{ow}-1 downto o*{ow}) <= std_logic_vector({osig}(o));\n  end generate;"
+        )
     types = [f"  type arr_w{w} is array (natural range <>) of signed({w - 1} downto 0);" for w in sorted(v.types)]
-    types += [f"  type arr2_w{w} is array (natural range <>, natural range <>) of signed({w - 1} downto 0);"
-              for w in sorted(v.types2)]
-    xin = (f"x0(i) <= signed(in_data((i+1)*{W}-1 downto i*{W}));" if t.signed else
-           f"x0(i) <= signed('0' & in_data((i+1)*{W}-1 downto i*{W}));")
-    arch = [f"-- generated by qlearn: {name}", "-- " + g.summary().replace("\n", "\n-- "),
-            "library ieee;", "use ieee.std_logic_1164.all;", "use ieee.numeric_std.all;", "use work.qlearn_pkg.all;", "",
-            f"entity {name} is", "  generic (LATENCY : natural := %d);" % (L + 1), "  port (",
-            "    clk       : in  std_logic;", "    in_valid  : in  std_logic;",
-            f"    in_data   : in  std_logic_vector({n * W - 1} downto 0);  -- {n} x {t}, element i at bits (i+1)*{W}-1 downto i*{W}",
-            "    out_valid : out std_logic;", port_out, "  );", f"end entity;", "",
-            f"architecture rtl of {name} is", *types, *v.decls,
-            f"  signal vpipe : std_logic_vector(0 to {L}) := (others => '0');", "begin",
-            "  -- input register", "  process(clk)\n  begin\n    if rising_edge(clk) then",
-            f"      for i in 0 to {n - 1} loop", f"        {xin}", "      end loop;",
-            "      vpipe(0) <= in_valid;", f"      for i in 1 to {L} loop vpipe(i) <= vpipe(i-1); end loop;" if L > 0 else "",
-            "    end if;\n  end process;", *v.procs, assign_out, f"  out_valid <= vpipe({L});", "end architecture;", ""]
-    paths = {"pkg": os.path.join(out_dir, "qlearn_pkg.vhd"), "design": os.path.join(out_dir, f"{name}.vhd"),
-             "meta": os.path.join(out_dir, f"{name}.json")}
+    types += [
+        f"  type arr2_w{w} is array (natural range <>, natural range <>) of signed({w - 1} downto 0);"
+        for w in sorted(v.types2)
+    ]
+    xin = (
+        f"x0(i) <= signed(in_data((i+1)*{W}-1 downto i*{W}));"
+        if t.signed
+        else f"x0(i) <= signed('0' & in_data((i+1)*{W}-1 downto i*{W}));"
+    )
+    arch = [
+        f"-- generated by qlearn: {name}",
+        "-- " + g.summary().replace("\n", "\n-- "),
+        "library ieee;",
+        "use ieee.std_logic_1164.all;",
+        "use ieee.numeric_std.all;",
+        "use work.qlearn_pkg.all;",
+        "",
+        f"entity {name} is",
+        f"  generic (LATENCY : natural := {L + 1});",
+        "  port (",
+        "    clk       : in  std_logic;",
+        "    in_valid  : in  std_logic;",
+        f"    in_data   : in  std_logic_vector({n * W - 1} downto 0);  "
+        f"-- {n} x {t}, element i at bits (i+1)*{W}-1 downto i*{W}",
+        "    out_valid : out std_logic;",
+        port_out,
+        "  );",
+        "end entity;",
+        "",
+        f"architecture rtl of {name} is",
+        *types,
+        *v.decls,
+        f"  signal vpipe : std_logic_vector(0 to {L}) := (others => '0');",
+        "begin",
+        "  -- input register",
+        "  process(clk)\n  begin\n    if rising_edge(clk) then",
+        f"      for i in 0 to {n - 1} loop",
+        f"        {xin}",
+        "      end loop;",
+        "      vpipe(0) <= in_valid;",
+        f"      for i in 1 to {L} loop vpipe(i) <= vpipe(i-1); end loop;" if L > 0 else "",
+        "    end if;\n  end process;",
+        *v.procs,
+        assign_out,
+        f"  out_valid <= vpipe({L});",
+        "end architecture;",
+        "",
+    ]
+    paths = {
+        "pkg": os.path.join(out_dir, "qlearn_pkg.vhd"),
+        "design": os.path.join(out_dir, f"{name}.vhd"),
+        "meta": os.path.join(out_dir, f"{name}.json"),
+    }
     open(paths["pkg"], "w").write(PKG)
     open(paths["design"], "w").write("\n".join(arch))
-    meta = {"name": name, "latency_cycles": L + 1, "input_type": str(t), "n_in": n, "task": g.task,
-            "output": out[0], "output_width": ow,
-            "labels": None if g.labels is None else [x.item() if hasattr(x, "item") else x for x in g.labels],
-            "output_scale": None if g.task == "classify" else g.output_scale()}
+    meta = {
+        "name": name,
+        "latency_cycles": L + 1,
+        "input_type": str(t),
+        "n_in": n,
+        "task": g.task,
+        "output": out[0],
+        "output_width": ow,
+        "labels": None if g.labels is None else [x.item() if hasattr(x, "item") else x for x in g.labels],
+        "output_scale": None if g.task == "classify" else g.output_scale(),
+    }
     json.dump(meta, open(paths["meta"], "w"), indent=1)
     if testbench:
         paths["tb"] = os.path.join(out_dir, f"{name}_tb.vhd")
@@ -514,18 +682,21 @@ end architecture;
 
 def run_ghdl(g: QGraph, codes, name="qmodel", workdir=None):
     """Simulate the generated VHDL with GHDL on input codes; returns raw outputs."""
+    import shutil
     import subprocess
     import tempfile
-    import shutil
+
     if shutil.which("ghdl") is None:
         raise RuntimeError("ghdl not found")
     d = workdir or tempfile.mkdtemp(prefix="qlearn_vhdl_")
     paths = write_vhdl(g, d, name)
     codes = np.asarray(codes, dtype=np.int64)
     open(os.path.join(d, "tb_in.txt"), "w").write("\n".join(" ".join(str(int(c)) for c in r) for r in codes) + "\n")
-    for cmd in (["ghdl", "-a", "--std=08", "-frelaxed", "qlearn_pkg.vhd", f"{name}.vhd", f"{name}_tb.vhd"],
-                ["ghdl", "-e", "--std=08", "-frelaxed", f"{name}_tb"],
-                ["ghdl", "-r", "--std=08", "-frelaxed", f"{name}_tb", "--ieee-asserts=disable"]):
+    for cmd in (
+        ["ghdl", "-a", "--std=08", "-frelaxed", "qlearn_pkg.vhd", f"{name}.vhd", f"{name}_tb.vhd"],
+        ["ghdl", "-e", "--std=08", "-frelaxed", f"{name}_tb"],
+        ["ghdl", "-r", "--std=08", "-frelaxed", f"{name}_tb", "--ieee-asserts=disable"],
+    ):
         r = subprocess.run(cmd, cwd=d, capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(f"{' '.join(cmd)} failed in {d}:\n{r.stdout[-2000:]}{r.stderr[-3000:]}")
@@ -539,7 +710,7 @@ def run_ghdl(g: QGraph, codes, name="qmodel", workdir=None):
         vals = []
         nout = len(b) // ow
         for o in range(nout):
-            s = b[len(b) - (o + 1) * ow: len(b) - o * ow]
+            s = b[len(b) - (o + 1) * ow : len(b) - o * ow]
             v = int(s, 2)
             if s[0] == "1":
                 v -= 1 << ow

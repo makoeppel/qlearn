@@ -1,8 +1,10 @@
 """Generated C / HLS / VHDL must be bit-exact with the Python emulator."""
+
 import numpy as np
 import pytest
-from conftest import CASES, CASE_IDS, fitted, has_ghdl, has_gcc, has_ap_headers
-from qlearn import quantize, fold, lower, QConfig
+from conftest import CASE_IDS, CASES, fitted, has_ap_headers, has_gcc, has_ghdl
+
+from qlearn import QConfig, fold, lower, quantize
 from qlearn.backends.harness import run_generated
 
 CFGS = {
@@ -30,8 +32,12 @@ def test_c_bit_exact(case, cfg):
     assert np.array_equal(out.reshape(ref.shape), ref)
 
 
-HLS_CASES = [c for c in CASES if c[0].split("-")[-1] in
-             ("logreg", "gnb", "qda", "nc_l1", "knn5", "svc_rbf", "nusvc", "bnb", "rff", "poly2", "svr", "knnr", "mnb")]
+HLS_CASES = [
+    c
+    for c in CASES
+    if c[0].split("-")[-1]
+    in ("logreg", "gnb", "qda", "nc_l1", "knn5", "svc_rbf", "nusvc", "bnb", "rff", "poly2", "svr", "knnr", "mnb")
+]
 
 
 @pytest.mark.skipif(not has_ap_headers(), reason="ap_int.h not found (install hls4ml or set QLEARN_AP_INCLUDE)")
@@ -44,8 +50,9 @@ def test_hls_bit_exact(case, cfg):
     assert np.array_equal(out.reshape(ref.shape), ref)
 
 
-VHDL_CASES = [c for c in CASES if not any(k in c[0] for k in ("knn5", "knn3", "-knnr"))] + \
-             [c for c in CASES if c[0] == "reg-knnr1"]
+VHDL_CASES = [c for c in CASES if not any(k in c[0] for k in ("knn5", "knn3", "-knnr"))] + [
+    c for c in CASES if c[0] == "reg-knnr1"
+]
 
 
 @pytest.mark.skipif(not has_ghdl, reason="ghdl missing")
@@ -53,6 +60,7 @@ VHDL_CASES = [c for c in CASES if not any(k in c[0] for k in ("knn5", "knn3", "-
 @pytest.mark.parametrize("case", VHDL_CASES, ids=[c[0] for c in VHDL_CASES])
 def test_vhdl_bit_exact(case, cfg):
     from qlearn.backends.vhdl import run_ghdl
+
     g, codes = graph(case, cfg)
     codes = codes[:40]
     ref = g.forward_codes(codes)
@@ -63,6 +71,7 @@ def test_vhdl_bit_exact(case, cfg):
 @pytest.mark.skipif(not has_ghdl, reason="ghdl missing")
 def test_vhdl_knn_k_gt_1_not_implemented():
     from qlearn.backends.vhdl import write_vhdl
+
     case = [c for c in CASES if c[0] == "bin-knn5"][0]
     g, _ = graph(case, "default")
     with pytest.raises(NotImplementedError):

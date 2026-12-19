@@ -1,48 +1,61 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "qlearn"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Quantization-aware scikit-learn models with bit-exact C / HLS / VHDL export and hardware-aware AutoML"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
-    { name = "Marius Snella Köppel ", email = "mkoepp@phys.ethz.ch" },
+    { name = "Marius Snella Köppel", email = "mkoepp@phys.ethz.ch" },
 ]
 maintainers = [
-    { name = "Marius Snella Köppel ", email = "mkoepp@phys.ethz.ch" },
+    { name = "Marius Snella Köppel", email = "mkoepp@phys.ethz.ch" },
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["numpy>=1.23", "scipy", "scikit-learn>=1.3"]
-
+keywords = ["quantization", "quantization-aware training", "FPGA", "HLS", "VHDL", "scikit-learn", "hls4ml", "AutoML"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "License :: OSI Approved :: Apache Software License",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: System :: Hardware",
     "Operating System :: OS Independent",
 ]
 
 [project.optional-dependencies]
 automl = ["optuna>=3"]
 trees = ["conifer>=1.5", "pybind11"]
-hgq2 = ["hgq2>=0.2", "hls4ml>=1.2", "keras==3.15.1", "jax[cpu]"]
+# hgq2 and qkeras cannot share an environment: hgq2 ships its own `qkeras` package that replaces qkeras-v3
+hgq2 = ["hgq2>=0.2", "hls4ml>=1.2", "keras>=3.15,<3.16", "jax[cpu]"]
 qkeras = ["qkeras-v3[jax]>=1.3.1", "jax[cpu]", "keras-tuner"]   # + hls4ml from main for the hls4ml path
-dev = ["pytest", "pandas"]
+docs = [
+    "sphinx>=7",
+    "sphinx-rtd-theme>=2",
+    "myst-parser>=2",
+    "sphinx-autodoc-typehints>=2",
+]
+dev = ["pytest", "pytest-cov", "pandas", "optuna>=3", "ruff", "pre-commit", "build", "twine"]
 
 [project.urls]
 Homepage = "https://qlearn.readthedocs.io/en/latest/index.html"
+Documentation = "https://qlearn.readthedocs.io"
 Repository = "https://github.com/makoeppel/qlearn"
 Issues = "https://github.com/makoeppel/qlearn/issues"
-Documentation = "https://qlearn.readthedocs.io"
-Changelog = "https://github.com/makoeppel/qlearn/blob/main/CHANGELOG"
+Changelog = "https://github.com/makoeppel/qlearn/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "qlearn.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["qlearn*"]
@@ -50,3 +63,22 @@ include = ["qlearn*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+
+[tool.coverage.run]
+source = ["qlearn"]
+branch = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["docs/build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E741"]   # `l`, `I` etc. are conventional in the IR / codegen loops
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["qlearn"]

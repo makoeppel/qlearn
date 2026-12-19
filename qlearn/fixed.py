@@ -5,24 +5,34 @@ with v = c * 2**-frac.  All arithmetic in qlearn's emulator is done on these
 integer codes with numpy int64, so it is bit-exact with the generated C, HLS
 and VHDL as long as every intermediate fits in 62 bits (checked).
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
+
 import numpy as np
 
-ROUNDING_MODES = ("RND", "TRN", "RND_CONV")   # half-up, floor, half-even
+ROUNDING_MODES = ("RND", "TRN", "RND_CONV")  # half-up, floor, half-even
 OVERFLOW_MODES = ("SAT", "WRAP")
 MAX_WIDTH = 62
 
 
 @dataclass(frozen=True)
 class FixedType:
-    """Fixed-point type. ``width`` total bits, ``frac`` fractional bits.
+    """Fixed-point type: a value is stored as an integer code ``c`` with value ``c * 2**-frac``.
 
-    Equivalent HLS type: ap_fixed<width, width-frac> (signed) or
-    ap_ufixed<width, width-frac> (unsigned).  ``frac`` may be negative or
-    larger than ``width``.
+    The equivalent HLS type is ``ap_fixed<width, width - frac>`` (signed) or ``ap_ufixed<width, width - frac>``
+    (unsigned). ``frac`` may be negative or larger than ``width``.
+
+    Args:
+        width: Total number of bits (at most 62).
+        frac: Number of fractional bits.
+        signed: Two's-complement signed (default) or unsigned.
+
+    Example:
+        >>> FixedType.parse("ap_fixed<16,6>")
+        FixedType(width=16, frac=10, signed=True)
     """
 
     width: int
@@ -37,15 +47,15 @@ class FixedType:
 
     # ---- convenience constructors -------------------------------------------------
     @classmethod
-    def ap_fixed(cls, width: int, integer: int) -> "FixedType":
+    def ap_fixed(cls, width: int, integer: int) -> FixedType:
         return cls(width, width - integer, True)
 
     @classmethod
-    def ap_ufixed(cls, width: int, integer: int) -> "FixedType":
+    def ap_ufixed(cls, width: int, integer: int) -> FixedType:
         return cls(width, width - integer, False)
 
     @classmethod
-    def parse(cls, s: str) -> "FixedType":
+    def parse(cls, s: str) -> FixedType:
         """Parse 'ap_fixed<16,6>' / 'ap_ufixed<8,3>' / 'ap_int<8>' / 'ap_uint<4>'."""
         s = s.replace(" ", "")
         name, args = s.split("<", 1)
@@ -76,7 +86,7 @@ class FixedType:
 
     @property
     def lsb(self) -> float:
-        return 2.0 ** -self.frac
+        return 2.0**-self.frac
 
     @property
     def min_value(self) -> float:
@@ -100,7 +110,7 @@ class FixedType:
     # ---- conversions --------------------------------------------------------------
     def quantize(self, x, rounding: str = "RND", overflow: str = "SAT") -> np.ndarray:
         """Float -> integer codes."""
-        v = np.asarray(x, dtype=np.float64) * (2.0 ** self.frac)
+        v = np.asarray(x, dtype=np.float64) * (2.0**self.frac)
         if rounding == "RND":
             c = np.floor(v + 0.5)
         elif rounding == "TRN":
@@ -109,7 +119,7 @@ class FixedType:
             c = np.rint(v)
         else:
             raise ValueError(rounding)
-        c = np.clip(c, -2.0 ** 62, 2.0 ** 62).astype(np.int64)
+        c = np.clip(c, -(2.0**62), 2.0**62).astype(np.int64)
         return apply_overflow(c, self, overflow)
 
     def to_float(self, codes) -> np.ndarray:
@@ -130,15 +140,16 @@ def type_for_code_range(lo: int, hi: int, frac: int) -> FixedType:
     return FixedType(w, frac, s)
 
 
-def type_for_value_range(vmin: float, vmax: float, width: int, signed: bool | None = None,
-                         headroom: int = 0) -> FixedType:
+def type_for_value_range(
+    vmin: float, vmax: float, width: int, signed: bool | None = None, headroom: int = 0
+) -> FixedType:
     """Choose a type of total ``width`` with the fewest integer bits covering [vmin, vmax]."""
     vmin, vmax = float(vmin), float(vmax)
     if signed is None:
         signed = vmin < 0
     m = max(abs(vmin), abs(vmax), 1e-300)
     # need hi * 2^-f >= m  with hi = 2^(w-s) - 1   ->   integer part bits
-    ib = math.floor(math.log2(m)) + 1          # bits left of the binary point (magnitude)
+    ib = math.floor(math.log2(m)) + 1  # bits left of the binary point (magnitude)
     ib += headroom
     integer = ib + (1 if signed else 0)
     t = FixedType(width, width - integer, signed)
@@ -183,6 +194,8 @@ def requant(c: np.ndarray, frac_in: int, t_out: FixedType, rounding="RND", overf
 def check_width(lo: int, hi: int, what: str = "value"):
     w, _ = bits_for_range(lo, hi)
     if w > MAX_WIDTH:
-        raise OverflowError(f"{what} needs {w} bits, more than the {MAX_WIDTH} the emulator supports; "
-                            "reduce input/weight/activation widths")
+        raise OverflowError(
+            f"{what} needs {w} bits, more than the {MAX_WIDTH} the emulator supports; "
+            "reduce input/weight/activation widths"
+        )
     return w

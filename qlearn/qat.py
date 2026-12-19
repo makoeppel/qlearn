@@ -11,22 +11,37 @@ The losses mirror the heads: logistic (Threshold), softmax cross-entropy (ArgMax
 squared error (Output).  Because the head only looks at the accumulator, the forward
 pass used here equals the bit-exact emulator.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 import numpy as np
 
-from .ir import QAffine, QArgMax, QThreshold, QOutput, QOvoVote, QGraph, FOvoVote
+from .ir import FOvoVote, QAffine, QArgMax, QGraph, QOutput, QOvoVote, QThreshold
 
 
 @dataclass
 class QATConfig:
+    """Settings of quantization-aware fine-tuning (:func:`~qlearn.qat_finetune`).
+
+    Args:
+        epochs: Training epochs (Adam, straight-through estimator for the fake-quantized weights).
+        lr: Learning rate.
+        batch_size: Mini-batch size.
+        l2: L2 penalty on the weights.
+        greedy_passes: Passes of greedy +-1 LSB integer refinement after training; 0 disables it.
+        greedy_max_weights: Skip the refinement for layers with more weights than this.
+        seed: Random seed.
+        verbose: Print the score every 10 epochs.
+    """
+
     epochs: int = 200
     lr: float = 0.01
     batch_size: int = 256
     l2: float = 1e-4
-    greedy_passes: int = 1           # 0 disables integer refinement
-    greedy_max_weights: int = 1024   # skip refinement for larger layers
+    greedy_passes: int = 1  # 0 disables integer refinement
+    greedy_max_weights: int = 1024  # skip refinement for larger layers
     seed: int = 0
     verbose: bool = False
 
@@ -34,8 +49,9 @@ class QATConfig:
 def _target_affine(g: QGraph):
     head = g.ops[-1]
     if not isinstance(head, (QArgMax, QThreshold, QOutput, QOvoVote)):
-        raise NotImplementedError(f"QAT not available for head {type(head).__name__} "
-                                  "(supported: ArgMax, Threshold, OvoVote, Output)")
+        raise NotImplementedError(
+            f"QAT not available for head {type(head).__name__} (supported: ArgMax, Threshold, OvoVote, Output)"
+        )
     k = len(g.ops) - 2
     if k < 0 or not isinstance(g.ops[k], QAffine) or g.ops[k].requantizes:
         raise NotImplementedError("QAT needs an affine layer directly in front of the head")
@@ -71,7 +87,7 @@ def _loss_grad(Z, Y, head, w_classes=None):
         P[np.arange(N), Y] -= 1
         return loss, P / N
     D = Z - Y
-    return 0.5 * np.mean((D ** 2).sum(1)), D / N
+    return 0.5 * np.mean((D**2).sum(1)), D / N
 
 
 def _metric(Z, Y, head):
@@ -85,7 +101,21 @@ def _metric(Z, Y, head):
 
 
 def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None) -> dict:
-    """Fine-tune ``g`` in place.  Returns a small report."""
+    """Fine-tune the final affine layer of ``g`` in place.
+
+    Args:
+        g: Quantized graph with an affine layer directly in front of an ArgMax, Threshold, OvoVote or
+            Output head.
+        X: Training inputs.
+        y: Training targets.
+        cfg: Fine-tuning settings.
+        X_val: Inputs used to pick the best epoch (default: the training data).
+        y_val: Targets for ``X_val``.
+
+    Returns:
+        ``{"score_before", "score_after", "layer", "metric"}``; the score is accuracy for classifiers and
+        negative MSE for regressors, measured with the exact integer forward pass.
+    """
     cfg = cfg or QATConfig()
     rng = np.random.default_rng(cfg.seed)
     k, aff, head = _target_affine(g)
@@ -113,7 +143,7 @@ def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None)
     def fq(W):  # fake quantization of weights
         return np.clip(np.floor(W / wt.lsb + 0.5), wt.lo, wt.hi) * wt.lsb
 
-    W = aff.W.astype(np.float64) * wt.lsb      # start from the PTQ point (= sklearn solution)
+    W = aff.W.astype(np.float64) * wt.lsb  # start from the PTQ point (= sklearn solution)
     b = aff.b.astype(np.float64) * acc_lsb
 
     def exact_Z(Wc, bc, Fs):  # what the hardware computes (integer codes -> float)
@@ -132,10 +162,10 @@ def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None)
     for ep in range(cfg.epochs):
         perm = rng.permutation(N)
         for s in range(0, N, cfg.batch_size):
-            idx = perm[s:s + cfg.batch_size]
+            idx = perm[s : s + cfg.batch_size]
             Z = F[idx] @ fq(W).T + b
             _, dZ = _loss_grad(Z, Y[idx], head)
-            gW = dZ.T @ F[idx] + cfg.l2 * W            # STE: d fq(W)/dW = 1
+            gW = dZ.T @ F[idx] + cfg.l2 * W  # STE: d fq(W)/dW = 1
             gb = dZ.sum(0)
             t += 1
             for p, gp, m_, v_ in ((W, gW, mW, vW), (b, gb, mb, vb)):
@@ -143,7 +173,7 @@ def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None)
                 m_ += 0.1 * gp
                 v_ *= 0.999
                 v_ += 0.001 * gp * gp
-                p -= cfg.lr * (m_ / (1 - 0.9 ** t)) / (np.sqrt(v_ / (1 - 0.999 ** t)) + 1e-8)
+                p -= cfg.lr * (m_ / (1 - 0.9**t)) / (np.sqrt(v_ / (1 - 0.999**t)) + 1e-8)
         if ep % 10 == 9 or ep == cfg.epochs - 1:
             Wc = np.clip(np.floor(W / wt.lsb + 0.5), wt.lo, wt.hi).astype(np.int64)
             bc = np.round(b / acc_lsb).astype(np.int64)
@@ -151,13 +181,15 @@ def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None)
             if sc > best[0]:
                 best = (sc, Wc, bc)
             if cfg.verbose:
-                print(f"epoch {ep+1}: score {sc:.4f} (best {best[0]:.4f})")
+                print(f"epoch {ep + 1}: score {sc:.4f} (best {best[0]:.4f})")
 
     sc, Wc, bc = best
     # greedy integer refinement on the training loss
     if cfg.greedy_passes and Wc.size <= cfg.greedy_max_weights:
+
         def tl(Wi, bi):
             return _loss_grad(exact_Z(Wi, bi, F), Y, head)[0]
+
         cur = tl(Wc, bc)
         for _ in range(cfg.greedy_passes):
             improved = False
@@ -183,5 +215,9 @@ def qat_finetune(g: QGraph, X, y, cfg: QATConfig = None, X_val=None, y_val=None)
 
     new = QAffine(Wc, wt, bc, aff.in_type, rounding=aff.rounding, overflow=aff.overflow)
     g.ops[k] = new
-    return {"score_before": float(start_score), "score_after": float(sc), "layer": k,
-            "metric": "accuracy" if g.task == "classify" else "-mse"}
+    return {
+        "score_before": float(start_score),
+        "score_after": float(sc),
+        "layer": k,
+        "metric": "accuracy" if g.task == "classify" else "-mse",
+    }

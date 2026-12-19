@@ -12,21 +12,23 @@ Heads (last op) turn the final tensor into a prediction: a class index
 (``ArgMax``, ``ArgMin``, ``Threshold``, ``TopKVote``, ``OvoVote``) or values
 (``Output``).
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
 import itertools
+from dataclasses import dataclass, field
+
 import numpy as np
 
-from .fixed import FixedType, requant, apply_overflow, check_width, type_for_code_range
+from .fixed import FixedType, check_width, requant, type_for_code_range
 
 # =====================================================================================
 # elementwise functions usable in LUTs
 # =====================================================================================
 
+
 def lut_function(kind: str, params: dict):
-    if kind == "exp_neg":          # exp(-gamma * d)
+    if kind == "exp_neg":  # exp(-gamma * d)
         g = float(params["gamma"])
         return lambda d: np.exp(-g * d)
     if kind == "cos":
@@ -35,7 +37,7 @@ def lut_function(kind: str, params: dict):
         return lambda z: 1.0 / (1.0 + np.exp(-z))
     if kind == "tanh":
         return np.tanh
-    if kind == "poly":             # (gamma*z + coef0)^degree  (z already the dot product)
+    if kind == "poly":  # (gamma*z + coef0)^degree  (z already the dot product)
         g, c, d = float(params["gamma"]), float(params["coef0"]), int(params["degree"])
         return lambda z: (g * z + c) ** d
     raise ValueError(f"unknown LUT function {kind}")
@@ -44,6 +46,7 @@ def lut_function(kind: str, params: dict):
 # =====================================================================================
 # float ops
 # =====================================================================================
+
 
 class FOp:
     is_head = False
@@ -57,8 +60,8 @@ class FOp:
 
 @dataclass(repr=False)
 class FAffine(FOp):
-    W: np.ndarray            # (out, in)
-    b: np.ndarray            # (out,)
+    W: np.ndarray  # (out, in)
+    b: np.ndarray  # (out,)
 
     def forward(self, x):
         return x @ self.W.T + self.b
@@ -69,7 +72,7 @@ class FAffine(FOp):
 
 @dataclass(repr=False)
 class FBinarize(FOp):
-    t: np.ndarray            # per-feature threshold, x > t -> 1
+    t: np.ndarray  # per-feature threshold, x > t -> 1
 
     def forward(self, x):
         return (x > self.t).astype(np.float64)
@@ -77,7 +80,7 @@ class FBinarize(FOp):
 
 @dataclass(repr=False)
 class FPoly2(FOp):
-    mode: str = "diag"       # 'diag': [x, x^2] ; 'full': [x, x_i*x_j for i<=j]
+    mode: str = "diag"  # 'diag': [x, x^2] ; 'full': [x, x_i*x_j for i<=j]
 
     def pairs(self, n):
         if self.mode == "diag":
@@ -95,8 +98,8 @@ class FPoly2(FOp):
 
 @dataclass(repr=False)
 class FDistance(FOp):
-    C: np.ndarray            # (m, in) prototypes
-    metric: str = "l2sq"     # 'l2sq' | 'l1'
+    C: np.ndarray  # (m, in) prototypes
+    metric: str = "l2sq"  # 'l2sq' | 'l1'
 
     def forward(self, x):
         d = x[:, None, :] - self.C[None, :, :]
@@ -126,6 +129,7 @@ class FReLU(FOp):
 @dataclass(repr=False)
 class FQuantAct(FOp):
     """Explicit quantization point (e.g. from a QKeras activation quantizer)."""
+
     t: FixedType
     rounding: str = "RND"
     overflow: str = "SAT"
@@ -153,7 +157,7 @@ class FArgMax(FHead):
 
 @dataclass(repr=False)
 class FArgMin(FHead):
-    proto_class: np.ndarray | None = None   # map prototype index -> class index
+    proto_class: np.ndarray | None = None  # map prototype index -> class index
 
     def forward(self, x):
         i = np.argmin(x, axis=1)
@@ -169,7 +173,7 @@ class FThreshold(FHead):
 @dataclass(repr=False)
 class FTopKVote(FHead):
     k: int
-    proto_class: np.ndarray        # class index of each stored point
+    proto_class: np.ndarray  # class index of each stored point
     n_classes: int
 
     def forward(self, x):
@@ -182,8 +186,9 @@ class FTopKVote(FHead):
 @dataclass(repr=False)
 class FTopKMean(FHead):
     """kNN regression head: mean target of the k nearest points."""
+
     k: int
-    targets: np.ndarray            # (m, n_out)
+    targets: np.ndarray  # (m, n_out)
 
     def forward(self, x):
         idx = np.argsort(x, axis=1, kind="stable")[:, : self.k]
@@ -223,6 +228,7 @@ def run_float(ops, X, upto=None):
 # quantized ops
 # =====================================================================================
 
+
 def _iv_mul(lo1, hi1, lo2, hi2):
     c = [lo1 * lo2, lo1 * hi2, hi1 * lo2, hi1 * hi2]
     return min(c), max(c)
@@ -231,6 +237,7 @@ def _iv_mul(lo1, hi1, lo2, hi2):
 class QOp:
     """Base for quantized ops. ``in_type``/``out_type`` are FixedTypes.
     Heads have ``out_type=None`` and return class indices (or values for QOutput)."""
+
     is_head = False
     in_type: FixedType
     out_type: FixedType | None
@@ -259,9 +266,10 @@ class QAffine(QOp):
 
     The product sum is exact at frac ``in_type.frac + w_frac`` (``acc_type``).
     If ``out_type`` is the acc type, no requant happens."""
-    W: np.ndarray            # int codes (out, in)
+
+    W: np.ndarray  # int codes (out, in)
     w_type: FixedType
-    b: np.ndarray            # int codes at acc frac
+    b: np.ndarray  # int codes at acc frac
     in_type: FixedType
     out_type: FixedType = None
     rounding: str = "RND"
@@ -302,13 +310,22 @@ class QAffine(QOp):
 
     def describe(self):
         nz = int((self.W != 0).sum())
-        return (f"QAffine {self.W.shape[1]}->{self.W.shape[0]} (nonzero weights {nz}): "
-                f"x {self.in_type}, w {self.w_type}, acc {self.acc_type}, out {self.out_type}")
+        return (
+            f"QAffine {self.W.shape[1]}->{self.W.shape[0]} (nonzero weights {nz}): "
+            f"x {self.in_type}, w {self.w_type}, acc {self.acc_type}, out {self.out_type}"
+        )
 
     def to_dict(self):
-        return dict(op="QAffine", W=self.W.tolist(), w_type=self.w_type.to_dict(), b=self.b.tolist(),
-                    in_type=self.in_type.to_dict(), out_type=self.out_type.to_dict(),
-                    rounding=self.rounding, overflow=self.overflow)
+        return dict(
+            op="QAffine",
+            W=self.W.tolist(),
+            w_type=self.w_type.to_dict(),
+            b=self.b.tolist(),
+            in_type=self.in_type.to_dict(),
+            out_type=self.out_type.to_dict(),
+            rounding=self.rounding,
+            overflow=self.overflow,
+        )
 
 
 @dataclass
@@ -331,11 +348,19 @@ class QRequant(QOp):
         return self.n
 
     def describe(self):
-        return f"QRequant{' +ReLU' if self.relu else ''} x{self.n}: {self.in_type} -> {self.out_type} ({self.rounding}/{self.overflow})"
+        relu = " +ReLU" if self.relu else ""
+        return f"QRequant{relu} x{self.n}: {self.in_type} -> {self.out_type} ({self.rounding}/{self.overflow})"
 
     def to_dict(self):
-        return dict(op="QRequant", in_type=self.in_type.to_dict(), out_type=self.out_type.to_dict(), n=self.n,
-                    rounding=self.rounding, overflow=self.overflow, relu=self.relu)
+        return dict(
+            op="QRequant",
+            in_type=self.in_type.to_dict(),
+            out_type=self.out_type.to_dict(),
+            n=self.n,
+            rounding=self.rounding,
+            overflow=self.overflow,
+            relu=self.relu,
+        )
 
 
 @dataclass
@@ -345,8 +370,11 @@ class QReLU(QOp):
     out_type: FixedType = None
 
     def __post_init__(self):
-        self.out_type = FixedType(max(1, self.in_type.width - (1 if self.in_type.signed else 0)),
-                                  self.in_type.frac, False) if self.in_type.signed else self.in_type
+        self.out_type = (
+            FixedType(max(1, self.in_type.width - (1 if self.in_type.signed else 0)), self.in_type.frac, False)
+            if self.in_type.signed
+            else self.in_type
+        )
 
     def forward(self, c):
         return np.maximum(_arr(c), 0)
@@ -361,7 +389,7 @@ class QReLU(QOp):
 
 @dataclass
 class QBinarize(QOp):
-    t: np.ndarray            # threshold codes in in_type frac: out = c > t
+    t: np.ndarray  # threshold codes in in_type frac: out = c > t
     in_type: FixedType
     out_type: FixedType = None
 
@@ -383,6 +411,7 @@ class QBinarize(QOp):
 @dataclass
 class QPoly2(QOp):
     """Outputs [x (shifted to product frac), x_i*x_j ...], exact, then optional requant."""
+
     in_type: FixedType
     n_in: int
     mode: str = "diag"
@@ -395,9 +424,9 @@ class QPoly2(QOp):
         lo, hi = self.in_type.lo, self.in_type.hi
         plo, phi = _iv_mul(lo, hi, lo, hi)
         if self.mode == "diag":
-            plo = max(plo, 0)            # squares
+            plo = max(plo, 0)  # squares
         f = self.in_type.frac
-        s = 1 << f                      # x shifted to frac 2f
+        s = 1 << f  # x shifted to frac 2f
         lo2, hi2 = min(plo, lo * s), max(phi, hi * s)
         check_width(lo2, hi2, "poly2 product")
         self.prod_type = type_for_code_range(lo2, hi2, 2 * f)
@@ -421,13 +450,20 @@ class QPoly2(QOp):
         return self.n_in + len(self.pairs())
 
     def to_dict(self):
-        return dict(op="QPoly2", in_type=self.in_type.to_dict(), n_in=self.n_in, mode=self.mode,
-                    out_type=self.out_type.to_dict(), rounding=self.rounding, overflow=self.overflow)
+        return dict(
+            op="QPoly2",
+            in_type=self.in_type.to_dict(),
+            n_in=self.n_in,
+            mode=self.mode,
+            out_type=self.out_type.to_dict(),
+            rounding=self.rounding,
+            overflow=self.overflow,
+        )
 
 
 @dataclass
 class QDistance(QOp):
-    C: np.ndarray            # prototype codes, same frac as in_type
+    C: np.ndarray  # prototype codes, same frac as in_type
     in_type: FixedType
     metric: str = "l2sq"
     out_type: FixedType = None
@@ -462,17 +498,27 @@ class QDistance(QOp):
         return self.C.shape[0]
 
     def describe(self):
-        return (f"QDistance {self.metric} {self.C.shape[1]}-dim x {self.C.shape[0]} prototypes: "
-                f"x {self.in_type}, acc {self.acc_type}, out {self.out_type}")
+        return (
+            f"QDistance {self.metric} {self.C.shape[1]}-dim x {self.C.shape[0]} prototypes: "
+            f"x {self.in_type}, acc {self.acc_type}, out {self.out_type}"
+        )
 
     def to_dict(self):
-        return dict(op="QDistance", C=self.C.tolist(), in_type=self.in_type.to_dict(), metric=self.metric,
-                    out_type=self.out_type.to_dict(), rounding=self.rounding, overflow=self.overflow)
+        return dict(
+            op="QDistance",
+            C=self.C.tolist(),
+            in_type=self.in_type.to_dict(),
+            metric=self.metric,
+            out_type=self.out_type.to_dict(),
+            rounding=self.rounding,
+            overflow=self.overflow,
+        )
 
 
 @dataclass
 class QLut(QOp):
     """Elementwise lookup table: out = table[c - in_type.lo]."""
+
     table: np.ndarray
     in_type: FixedType
     out_type: FixedType
@@ -491,6 +537,7 @@ class QLut(QOp):
         codes = np.arange(in_type.lo, in_type.hi + 1, dtype=np.int64)
         vals = lut_function(kind, params)(in_type.to_float(codes))
         from .fixed import type_for_value_range
+
         out_type = type_for_value_range(vals.min(), vals.max(), out_width, signed=bool(vals.min() < 0))
         return cls(out_type.quantize(vals, rounding, "SAT"), in_type, out_type, n, kind, dict(params))
 
@@ -505,8 +552,15 @@ class QLut(QOp):
         return f"QLut {self.kind} x{self.n}: {self.in_type} -> {self.out_type} ({len(self.table)} entries)"
 
     def to_dict(self):
-        return dict(op="QLut", table=self.table.tolist(), in_type=self.in_type.to_dict(),
-                    out_type=self.out_type.to_dict(), n=self.n, kind=self.kind, params=self.params)
+        return dict(
+            op="QLut",
+            table=self.table.tolist(),
+            in_type=self.in_type.to_dict(),
+            out_type=self.out_type.to_dict(),
+            n=self.n,
+            kind=self.kind,
+            params=self.params,
+        )
 
 
 # ---- quantized heads ------------------------------------------------------------------
@@ -521,7 +575,7 @@ class QArgMax(QHead):
     n: int
 
     def forward(self, c):
-        return np.argmax(_arr(c), axis=1)          # ties -> lowest index
+        return np.argmax(_arr(c), axis=1)  # ties -> lowest index
 
     def to_dict(self):
         return dict(op="QArgMax", in_type=self.in_type.to_dict(), n=self.n)
@@ -538,8 +592,12 @@ class QArgMin(QHead):
         return i if self.proto_class is None else _arr(self.proto_class)[i]
 
     def to_dict(self):
-        return dict(op="QArgMin", in_type=self.in_type.to_dict(), n=self.n,
-                    proto_class=None if self.proto_class is None else _arr(self.proto_class).tolist())
+        return dict(
+            op="QArgMin",
+            in_type=self.in_type.to_dict(),
+            n=self.n,
+            proto_class=None if self.proto_class is None else _arr(self.proto_class).tolist(),
+        )
 
 
 @dataclass
@@ -564,16 +622,22 @@ class QTopKVote(QHead):
         return FTopKVote(self.k, _arr(self.proto_class), self.n_classes).forward(_arr(c))
 
     def to_dict(self):
-        return dict(op="QTopKVote", in_type=self.in_type.to_dict(), k=self.k,
-                    proto_class=_arr(self.proto_class).tolist(), n_classes=self.n_classes)
+        return dict(
+            op="QTopKVote",
+            in_type=self.in_type.to_dict(),
+            k=self.k,
+            proto_class=_arr(self.proto_class).tolist(),
+            n_classes=self.n_classes,
+        )
 
 
 @dataclass
 class QTopKMean(QHead):
     """kNN regression: sum of k target codes (exact); value = sum / k."""
+
     in_type: FixedType
     k: int
-    targets: np.ndarray            # (m, n_out) codes
+    targets: np.ndarray  # (m, n_out) codes
     t_type: FixedType
 
     def forward(self, c):
@@ -581,8 +645,13 @@ class QTopKMean(QHead):
         return _arr(self.targets)[idx].sum(axis=1)
 
     def to_dict(self):
-        return dict(op="QTopKMean", in_type=self.in_type.to_dict(), k=self.k,
-                    targets=_arr(self.targets).tolist(), t_type=self.t_type.to_dict())
+        return dict(
+            op="QTopKMean",
+            in_type=self.in_type.to_dict(),
+            k=self.k,
+            targets=_arr(self.targets).tolist(),
+            t_type=self.t_type.to_dict(),
+        )
 
 
 @dataclass
@@ -600,6 +669,7 @@ class QOvoVote(QHead):
 @dataclass
 class QOutput(QHead):
     """Regression output: codes of in_type (dequantized by the host)."""
+
     in_type: FixedType
     n: int
 
@@ -610,8 +680,25 @@ class QOutput(QHead):
         return dict(op="QOutput", in_type=self.in_type.to_dict(), n=self.n)
 
 
-_QOPS = {c.__name__: c for c in [QAffine, QRequant, QReLU, QBinarize, QPoly2, QDistance, QLut, QArgMax,
-                                 QArgMin, QThreshold, QTopKVote, QTopKMean, QOvoVote, QOutput]}
+_QOPS = {
+    c.__name__: c
+    for c in [
+        QAffine,
+        QRequant,
+        QReLU,
+        QBinarize,
+        QPoly2,
+        QDistance,
+        QLut,
+        QArgMax,
+        QArgMin,
+        QThreshold,
+        QTopKVote,
+        QTopKMean,
+        QOvoVote,
+        QOutput,
+    ]
+}
 
 
 def qop_from_dict(d: dict) -> QOp:
@@ -630,12 +717,13 @@ def qop_from_dict(d: dict) -> QOp:
 # quantized graph
 # =====================================================================================
 
+
 @dataclass
 class QGraph:
     input_type: FixedType
     n_in: int
     ops: list
-    task: str                       # 'classify' | 'regress'
+    task: str  # 'classify' | 'regress'
     labels: np.ndarray | None = None
     input_rounding: str = "RND"
     meta: dict = field(default_factory=dict)
@@ -679,13 +767,24 @@ class QGraph:
         return "\n".join(lines)
 
     def to_dict(self):
-        return dict(input_type=self.input_type.to_dict(), n_in=self.n_in, task=self.task,
-                    labels=None if self.labels is None else np.asarray(self.labels).tolist(),
-                    input_rounding=self.input_rounding, meta=self.meta,
-                    ops=[op.to_dict() for op in self.ops])
+        return dict(
+            input_type=self.input_type.to_dict(),
+            n_in=self.n_in,
+            task=self.task,
+            labels=None if self.labels is None else np.asarray(self.labels).tolist(),
+            input_rounding=self.input_rounding,
+            meta=self.meta,
+            ops=[op.to_dict() for op in self.ops],
+        )
 
     @classmethod
     def from_dict(cls, d):
-        return cls(FixedType.from_dict(d["input_type"]), d["n_in"], [qop_from_dict(o) for o in d["ops"]],
-                   d["task"], None if d["labels"] is None else np.asarray(d["labels"]),
-                   d.get("input_rounding", "RND"), d.get("meta", {}))
+        return cls(
+            FixedType.from_dict(d["input_type"]),
+            d["n_in"],
+            [qop_from_dict(o) for o in d["ops"]],
+            d["task"],
+            None if d["labels"] is None else np.asarray(d["labels"]),
+            d.get("input_rounding", "RND"),
+            d.get("meta", {}),
+        )

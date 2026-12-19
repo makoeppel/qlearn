@@ -1,0 +1,5 @@
+# Same as the `docs` extra in pyproject.toml, for building the docs without installing qlearn's extras
+sphinx>=7
+sphinx-rtd-theme>=2
+myst-parser>=2
+sphinx-autodoc-typehints>=2

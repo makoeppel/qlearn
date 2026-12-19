@@ -6,6 +6,7 @@ adder/comparator trees).  Calibrate ``CostParams`` against real synthesis
 results of your device with ``CostParams.fit`` once a few reports exist.
 
 Model:
+
 * constant multiplication in fabric costs (nonzero CSD digits - 1) adders of the
   product width (shift-add, what synthesis does for constants); zero weights and
   powers of two are free.
@@ -15,14 +16,31 @@ Model:
   its width in FFs.
 * LUT ops are distributed ROMs: ceil(entries/64) * out_width LUTs per lane.
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
+
 import numpy as np
 
-from .ir import (QAffine, QRequant, QReLU, QBinarize, QPoly2, QDistance, QLut, QArgMax, QArgMin, QThreshold,
-                 QTopKVote, QTopKMean, QOvoVote, QOutput, QGraph)
+from .ir import (
+    QAffine,
+    QArgMax,
+    QArgMin,
+    QBinarize,
+    QDistance,
+    QGraph,
+    QLut,
+    QOutput,
+    QOvoVote,
+    QPoly2,
+    QReLU,
+    QRequant,
+    QThreshold,
+    QTopKMean,
+    QTopKVote,
+)
 
 
 def csd_digits(v: int) -> int:
@@ -39,16 +57,28 @@ def csd_digits(v: int) -> int:
 
 @dataclass
 class CostParams:
+    """Coefficients of the analytic cost model (see :func:`~qlearn.estimate`).
+
+    Args:
+        lut_per_adder_bit: LUTs per bit of an adder.
+        lut_per_mult_bit2: LUTs per bit-product of a variable multiplier built in fabric.
+        dsp_max_a: Wider DSP operand (27 for DSP48E2).
+        dsp_max_b: Narrower DSP operand (18 for DSP48E2).
+        use_dsp: Map variable products that fit the DSP to DSPs.
+        lut_scale: Global LUT calibration factor (see :meth:`fit`).
+        ff_scale: Global FF calibration factor.
+    """
+
     lut_per_adder_bit: float = 1.0
     lut_per_mult_bit2: float = 0.5
     dsp_max_a: int = 27
     dsp_max_b: int = 18
     use_dsp: bool = True
-    lut_scale: float = 1.0        # global calibration factor
+    lut_scale: float = 1.0  # global calibration factor
     ff_scale: float = 1.0
 
     @classmethod
-    def fit(cls, graphs, reported_luts, reported_ffs=None, base: "CostParams" = None) -> "CostParams":
+    def fit(cls, graphs, reported_luts, reported_ffs=None, base: CostParams = None) -> CostParams:
         """Calibrate the global LUT/FF scale factors from synthesis reports of a few designs
         (least-squares through the origin)."""
         base = base or cls()
@@ -65,12 +95,15 @@ class CostParams:
 
 @dataclass
 class Cost:
+    """Resource estimate of one design: LUTs, FFs, DSPs, BRAMs and latency in clock cycles, plus a
+    per-op breakdown in ``detail``."""
+
     luts: float = 0.0
     ffs: float = 0.0
     dsps: int = 0
-    latency: int = 0              # clock cycles
+    latency: int = 0  # clock cycles
     detail: list = field(default_factory=list)
-    brams: int = 0                # 36k BRAM blocks (only reported by estimators that model them)
+    brams: int = 0  # 36k BRAM blocks (only reported by estimators that model them)
 
     def add(self, name, luts=0.0, ffs=0.0, dsps=0, latency=0):
         self.luts += luts
@@ -80,8 +113,13 @@ class Cost:
         self.detail.append(dict(op=name, luts=round(luts), ffs=round(ffs), dsps=dsps, latency=latency))
 
     def as_dict(self):
-        return dict(luts=int(round(self.luts)), ffs=int(round(self.ffs)), dsps=int(self.dsps),
-                    brams=int(self.brams), latency_cycles=int(self.latency))
+        return dict(
+            luts=int(round(self.luts)),
+            ffs=int(round(self.ffs)),
+            dsps=int(self.dsps),
+            brams=int(self.brams),
+            latency_cycles=int(self.latency),
+        )
 
     def __repr__(self):
         d = self.as_dict()
@@ -101,6 +139,15 @@ def _var_mult(w1, w2, p: CostParams):
 
 
 def estimate(g: QGraph, p: CostParams = None) -> Cost:
+    """Estimate the FPGA resources and latency of the VHDL that qlearn generates for ``g``.
+
+    Args:
+        g: Quantized graph.
+        p: Model coefficients (default: ``CostParams()``).
+
+    Returns:
+        The estimate, with one ``detail`` entry per op.
+    """
     p = p or CostParams()
     c = Cost()
     for op in g.ops:
@@ -137,7 +184,7 @@ def estimate(g: QGraph, p: CostParams = None) -> Cost:
         elif isinstance(op, QDistance):
             m, n = op.C.shape
             w = op.in_type.width + 1
-            lut = m * n * w                                   # subtractors
+            lut = m * n * w  # subtractors
             d = 0
             if op.metric == "l2sq":
                 for _ in range(m * n):
@@ -145,7 +192,7 @@ def estimate(g: QGraph, p: CostParams = None) -> Cost:
                     lut += l1
                     d += d1
             else:
-                lut += m * n * w                              # abs
+                lut += m * n * w  # abs
             accw = op.acc_type.width
             lut += m * (n - 1) * accw
             levels = _tree(n)

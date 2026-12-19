@@ -1,9 +1,11 @@
 """Build and run generated C / HLS-C++ code on test vectors (used by tests and QModel.verify)."""
+
 from __future__ import annotations
 
 import os
 import subprocess
 import tempfile
+
 import numpy as np
 
 from ..ir import QGraph
@@ -21,19 +23,26 @@ def _main_c(g: QGraph, name: str, lang: str) -> str:
         lines += [f"  int32_t x[{n}];", "  long long v;"]
     else:
         lines += [f"  {name}_in_t x[{n}];", "  long long v;"]
-    lines += ["  for (;;) {", f"    for (int i = 0; i < {n}; i++) {{ if (scanf(\"%lld\", &v) != 1) return 0; x[i] = v; }}"]
+    lines += [
+        "  for (;;) {",
+        f'    for (int i = 0; i < {n}; i++) {{ if (scanf("%lld", &v) != 1) return 0; x[i] = v; }}',
+    ]
     if not reg:
         if lang == "c":
-            lines += [f"    printf(\"%d\\n\", {name}_predict(x));"]
+            lines += [f'    printf("%d\\n", {name}_predict(x));']
         else:
-            lines += [f"    {name}_out_t y; {name}(x, &y); printf(\"%lld\\n\", (long long)y.to_int64());"]
+            lines += [f'    {name}_out_t y; {name}(x, &y); printf("%lld\\n", (long long)y.to_int64());']
     else:
         if lang == "c":
-            lines += [f"    int64_t y[{nout}]; {name}_predict(x, y);",
-                      f"    for (int o = 0; o < {nout}; o++) printf(\"%lld \", (long long)y[o]); printf(\"\\n\");"]
+            lines += [
+                f"    int64_t y[{nout}]; {name}_predict(x, y);",
+                f'    for (int o = 0; o < {nout}; o++) printf("%lld ", (long long)y[o]); printf("\\n");',
+            ]
         else:
-            lines += [f"    {name}_out_t y[{nout}]; {name}(x, y);",
-                      f"    for (int o = 0; o < {nout}; o++) printf(\"%lld \", (long long)y[o].to_int64()); printf(\"\\n\");"]
+            lines += [
+                f"    {name}_out_t y[{nout}]; {name}(x, y);",
+                f'    for (int o = 0; o < {nout}; o++) printf("%lld ", (long long)y[o].to_int64()); printf("\\n");',
+            ]
     lines += ["  }", "}"]
     return "\n".join(lines)
 
@@ -49,6 +58,7 @@ def find_ap_include():
             return os.path.join(p, "include")
     try:
         import hls4ml
+
         p = os.path.join(os.path.dirname(hls4ml.__file__), "templates", "vivado", "ap_types")
         if os.path.exists(os.path.join(p, "ap_int.h")):
             return p
@@ -61,6 +71,7 @@ def run_generated(g: QGraph, codes: np.ndarray, lang: str = "c", name: str = "qm
     """Compile the generated code for ``g`` and run it on input ``codes``. Returns raw outputs
     (class indices, or output codes for regression)."""
     from .cgen import write_c, write_hls
+
     d = workdir or tempfile.mkdtemp(prefix="qlearn_")
     if lang == "c":
         write_c(g, d, name)
