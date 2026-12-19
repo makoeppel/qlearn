@@ -48,8 +48,8 @@ docs = [
 dev = ["pytest", "pytest-cov", "pandas", "optuna>=3", "ruff", "pre-commit", "build", "twine"]
 
 [project.urls]
-Homepage = "https://qlearn.readthedocs.io/en/latest/index.html"
-Documentation = "https://qlearn.readthedocs.io"
+Homepage = "https://qlearn-automl.readthedocs.io/en/latest/index.html"
+Documentation = "https://qlearn-automl.readthedocs.io"
 Repository = "https://github.com/makoeppel/qlearn"
 Issues = "https://github.com/makoeppel/qlearn/issues"
 Changelog = "https://github.com/makoeppel/qlearn/blob/main/CHANGELOG.md"

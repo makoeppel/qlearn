@@ -10,7 +10,7 @@ version: "0.1.0"
 date-released: "2026-12-19"
 license: Apache-2.0
 repository-code: "https://github.com/makoeppel/qlearn"
-url: "https://qlearn.readthedocs.io"
+url: "https://qlearn-automl.readthedocs.io"
 keywords:
   - quantization
   - quantization-aware training

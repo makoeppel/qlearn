@@ -9,7 +9,7 @@
   <a href="https://pypi.org/project/qlearn/"><img src="https://img.shields.io/pypi/v/qlearn.svg" alt="PyPI"></a>
   <a href="https://pypi.org/project/qlearn/"><img src="https://img.shields.io/pypi/pyversions/qlearn.svg" alt="Python versions"></a>
   <a href="https://github.com/makoeppel/qlearn/actions/workflows/ci.yml"><img src="https://github.com/makoeppel/qlearn/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://qlearn.readthedocs.io"><img src="https://readthedocs.org/projects/qlearn/badge/?version=latest" alt="Documentation"></a>
+  <a href="https://qlearn-automl.readthedocs.io"><img src="https://readthedocs.org/projects/qlearn/badge/?version=latest" alt="Documentation"></a>
   <a href="https://github.com/makoeppel/qlearn/tree/python-coverage-comment-action-data"><img src="https://raw.githubusercontent.com/makoeppel/qlearn/python-coverage-comment-action-data/badge.svg" alt="Coverage"></a>
   <a href="https://github.com/makoeppel/qlearn/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
 </p>
@@ -195,7 +195,7 @@ have a few synthesis reports, calibrate it with
 ## Documentation
 
 Full documentation, including the user guide and the API reference, is at
-[qlearn.readthedocs.io](https://qlearn.readthedocs.io).
+[qlearn-automl.readthedocs.io](https://qlearn-automl.readthedocs.io).
 
 ## Contributing and development
 
