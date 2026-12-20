@@ -22,6 +22,7 @@ Main API
    qat_finetune
    estimate
    search
+   autoquantize
    list_families
    family
    supported_estimators
@@ -29,6 +30,8 @@ Main API
 
 Modules
 -------
+
+.. currentmodule:: qlearn
 
 .. autosummary::
    :toctree: generated
@@ -42,6 +45,9 @@ Modules
    cost
    api
    automl
+   nn
+   nn.build
+   nn.cost
    backends.cgen
    backends.vhdl
    backends.harness

@@ -37,6 +37,13 @@ firmware paths:
 Any trained qkeras-v3 `Sequential` MLP can be lowered with
 {func}`qlearn.ext.qkeras_v3.qgraph_from_qkeras`.
 
+## Searchable networks
+
+The two neural-network adapters above train fixed MLPs. {mod}`qlearn.nn` supersedes them for the search: it
+builds any supported architecture in qkeras-v3 or HGQ2, searches per-layer quantization and layer widths,
+and costs both frameworks with one model. See {doc}`networks`. The MLP adapters stay available, and their
+search families (`qkeras_mlp`, `hgq2_mlp`, `hgq2_mlp_reg`) are searched only when named.
+
 ## Environment notes
 
 - hgq2 and qkeras-v3 need separate environments (see {doc}`installation`).

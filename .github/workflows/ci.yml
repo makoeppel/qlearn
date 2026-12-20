@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -81,17 +81,17 @@ jobs:
             tests: "tests/test_ext.py -k conifer"
           - adapter: hgq2
             extras: "dev,hgq2"
-            tests: "tests/test_ext.py -k hgq2"
+            tests: "tests/test_ext.py tests/test_nn.py -k 'hgq2 or test_nn'"
           # hgq2 ships its own `qkeras` package, so qkeras-v3 is tested in a separate job
           - adapter: qkeras-v3
             extras: "dev,qkeras"
-            tests: "tests/test_ext.py -k 'qkeras or formula'"
+            tests: "tests/test_ext.py tests/test_nn.py -k 'qkeras or formula or test_nn'"
     env:
       KERAS_BACKEND: jax
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install ruff
@@ -187,7 +187,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Build sdist and wheel
