@@ -31,7 +31,7 @@ def autoquantize(model, X, y, X_val=None, y_val=None, **kw):
     return _aq(model, X, y, X_val, y_val, **kw)
 
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = [
     "FixedType",
     "QConfig",

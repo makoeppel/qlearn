@@ -6,7 +6,7 @@ authors:
   - family-names: "Snella Köppel"
     given-names: "Marius"
     affiliation: "ETH Zurich"
-version: "0.1.0"
+version: "0.1.1"
 date-released: "2026-12-19"
 license: Apache-2.0
 repository-code: "https://github.com/makoeppel/qlearn"

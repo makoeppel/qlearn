@@ -4,7 +4,7 @@ All notable changes to qlearn are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-20
 
 ### Added
 
@@ -51,5 +51,5 @@ First public release.
 - Adapters: conifer (gradient boosting, random forests, extra trees), HGQ2 via hls4ml, and qkeras-v3
   (lowered into qlearn's IR, or converted with hls4ml including hls4ml's resource estimators).
 
-[Unreleased]: https://github.com/makoeppel/qlearn/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/makoeppel/qlearn/releases/tag/v0.1.0
+[Unreleased]: https://github.com/makoeppel/qlearn/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/makoeppel/qlearn/releases/tag/v0.1.1
