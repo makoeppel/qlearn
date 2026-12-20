@@ -13,7 +13,9 @@ Tree ensembles and neural networks come from external tools that qlearn wraps: `
 <https://github.com/thesps/conifer>`_ for boosted decision trees and forests, and `HGQ2
 <https://github.com/calad0i/HGQ2>`_ (via `hls4ml <https://github.com/fastmachinelearning/hls4ml>`_) and
 `qkeras-v3 <https://github.com/fastmachinelearning/qkerasV3>`_ for neural networks. :func:`qlearn.search`
-compares all of them on one score-versus-resources Pareto front.
+compares all of them on one score-versus-resources Pareto front: give it a task and it finds the best
+quantized model for your budget. :func:`qlearn.autoquantize` searches the per-layer quantization and layer
+widths of your own Keras network, in qkeras-v3 and HGQ2, as AutoQKeras did for QKeras.
 
 .. code-block:: python
 
@@ -47,6 +49,7 @@ compares all of them on one score-versus-resources Pareto front.
    backends
    cost
    hardware_search
+   networks
    adapters
 
 .. toctree::

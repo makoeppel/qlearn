@@ -1,4 +1,4 @@
-"""Hardware-aware model search across native, tree (conifer) and NN (HGQ2 / qkeras-v3) families."""
+"""Hardware-aware model search across native, tree (conifer) and network (HGQ2 / qkeras-v3) families."""
 
 from sklearn.datasets import make_classification
 
@@ -19,5 +19,7 @@ res = qlearn.search(
 print(res.table())
 best = res.best(luts=3000)
 print("best under 3000 LUTs:", best.family, best.score, best.cost)
-if hasattr(best.model, "export"):
-    best.model.export("vhdl" if best.family not in ("hgq2_mlp",) else "hls", "out/best")
+if best.family in ("qkeras_net", "hgq2_net"):
+    best.model.export("hls4ml", "out/best")
+else:
+    best.model.export("vhdl", "out/best")

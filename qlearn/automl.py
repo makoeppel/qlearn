@@ -6,8 +6,9 @@ and returns the Pareto front of score vs. cost under optional hard budgets.
 
 Families are plain functions ``(trial, ctx) -> model`` registered with
 ``@family``; models must provide ``fit``, ``score`` and ``cost()``.  Native
-families give ``QModel`` objects; ``conifer_*``, ``hgq2_mlp`` and ``qkeras_mlp``
-use the external adapters when those packages are installed.
+families give ``QModel`` objects; ``conifer_*`` use conifer, and ``qkeras_net`` /
+``hgq2_net`` build quantized networks (a given Keras model, or MLP / CNN templates)
+with qkeras-v3 or HGQ2 when those packages are installed.
 
 Uses optuna's NSGA-II sampler when optuna is installed, random search otherwise.
 """
@@ -68,9 +69,19 @@ class RandomTrial:
 FAMILIES: dict[str, dict] = {}
 
 
-def family(name, task="classify", requires=None, default=True):
+def family(name, task="classify", requires=None, default=True, inputs="tabular"):
+    """Register a model family.
+
+    Args:
+        name: Family name.
+        task: ``"classify"``, ``"regress"`` or ``"any"``.
+        requires: Optional package the family needs (``"conifer"``, ``"hgq2"``, ``"qkeras"``).
+        default: Searched when the user names no families.
+        inputs: ``"tabular"`` (feature vectors only) or ``"any"`` (also inputs with spatial axes).
+    """
+
     def deco(f):
-        FAMILIES[name] = dict(fn=f, task=task, requires=requires, default=default)
+        FAMILIES[name] = dict(fn=f, task=task, requires=requires, default=default, inputs=inputs)
         return f
 
     return deco
@@ -85,6 +96,9 @@ class Ctx:
     seed: int = 0
     qat_epochs: int = 100
     nn_epochs: int = 60
+    input_shape: tuple = ()
+    base_spec: object = None
+    nn_space: object = None
 
 
 def _qcfg(trial, ctx, lut=False, act=True, wmin=2, wmax=12):
@@ -292,7 +306,7 @@ def _f_rf(trial, ctx):
     return ConiferModel(est, str(ctx.input_type), _score_type(trial))
 
 
-@family("hgq2_mlp", requires="hgq2")
+@family("hgq2_mlp", requires="hgq2", default=False)
 def _f_hgq(trial, ctx):
     from .ext.hgq2 import HGQ2Classifier
 
@@ -307,7 +321,7 @@ def _f_hgq(trial, ctx):
     )
 
 
-@family("hgq2_mlp_reg", task="regress", requires="hgq2")
+@family("hgq2_mlp_reg", task="regress", requires="hgq2", default=False)
 def _f_hgqr(trial, ctx):
     from .ext.hgq2 import HGQ2Regressor
 
@@ -321,7 +335,7 @@ def _f_hgqr(trial, ctx):
     )
 
 
-@family("qkeras_mlp", requires="qkeras")
+@family("qkeras_mlp", requires="qkeras", default=False)
 def _f_qk(trial, ctx):
     from .ext.qkeras_v3 import QKerasClassifier
 
@@ -333,6 +347,39 @@ def _f_qk(trial, ctx):
         epochs=ctx.nn_epochs,
         random_state=ctx.seed,
     )
+
+
+def _net(trial, ctx, flavor):
+    from .nn import QNetClassifier, QNetRegressor
+    from .nn.space import NetSpace, sample_hgq2, sample_qkeras_quant, sample_spec
+
+    space = ctx.nn_space or NetSpace()
+    spec, width = sample_spec(trial, ctx.base_spec, ctx.input_shape, space)
+    kw = dict(
+        flavor=flavor,
+        spec=spec,
+        width=width,
+        input_type=str(ctx.input_type),
+        epochs=ctx.nn_epochs,
+        random_state=ctx.seed,
+    )
+    if flavor == "qkeras":
+        kw["quant"] = sample_qkeras_quant(trial, len(spec.weighted), space)
+    else:
+        kw.update(sample_hgq2(trial, space))
+    return (QNetClassifier if ctx.task == "classify" else QNetRegressor)(**kw)
+
+
+@family("qkeras_net", task="any", requires="qkeras", inputs="any")
+def _f_qknet(trial, ctx):
+    """qkeras-v3 network: per-layer weight / activation bit widths and layer widths."""
+    return _net(trial, ctx, "qkeras")
+
+
+@family("hgq2_net", task="any", requires="hgq2", inputs="any")
+def _f_hgqnet(trial, ctx):
+    """HGQ2 network: learned bit widths; regularization strength, starting bit widths and layer widths."""
+    return _net(trial, ctx, "hgq2")
 
 
 def _requirement_ok(req):
@@ -348,11 +395,20 @@ def _requirement_ok(req):
     return bool(a.get(req))
 
 
-def list_families(task=None, available_only=True):
+def list_families(task=None, available_only=True, inputs=None):
+    """Names of the registered families.
+
+    Args:
+        task: Only families for ``"classify"`` or ``"regress"`` (families for any task included).
+        available_only: Only families whose required package is installed.
+        inputs: ``"any"``: only families that accept inputs with spatial axes (images, sequences).
+    """
     return [
         n
         for n, f in FAMILIES.items()
-        if (task is None or f["task"] == task) and (not available_only or _requirement_ok(f["requires"]))
+        if (task is None or f["task"] in (task, "any"))
+        and (inputs is None or f["inputs"] == inputs)
+        and (not available_only or _requirement_ok(f["requires"]))
     ]
 
 
@@ -471,16 +527,22 @@ def search(
     qat_epochs: int = 100,
     nn_epochs: int = 60,
     cost_params=None,
+    model=None,
+    nn_space=None,
     keep_models: bool = True,
     use_optuna: bool | None = None,
     verbose: bool = True,
 ) -> SearchResult:
-    """Search model families, hyperparameters and bit widths for the score-vs-cost Pareto front.
+    """Find the best quantized model for a task: search model families, hyperparameters and bit widths for the
+    score-vs-cost Pareto front.
 
-    Every candidate is trained, scored bit-exactly on validation data and costed with its ``cost()``.
+    Every candidate is trained, scored on validation data with its firmware arithmetic and costed with its
+    ``cost()``. Families range from quantized sklearn models through conifer trees to qkeras-v3 and HGQ2
+    networks; see :func:`list_families`.
 
     Args:
-        X: Training inputs (float).
+        X: Training inputs (float): feature vectors ``(n, features)``, or ``(n, length, channels)`` /
+            ``(n, height, width, channels)`` for the network families.
         y: Training targets; the task (classification or regression) is inferred from them.
         X_val: Validation inputs (default: a 25 % split of ``X``).
         y_val: Validation targets.
@@ -497,6 +559,11 @@ def search(
         qat_epochs: QAT epochs for native families.
         nn_epochs: Training epochs for the neural-network families.
         cost_params: :class:`~qlearn.CostParams` for the native cost model.
+        model: A Keras model (float, qkeras-v3 or HGQ2) or :class:`~qlearn.nn.NetSpec` whose architecture the
+            network families (``qkeras_net``, ``hgq2_net``) re-quantize and re-size, as AutoQKeras did; without
+            it they search MLP / CNN templates.
+        nn_space: :class:`~qlearn.nn.NetSpace` with the network families' ranges (bit widths, width factors,
+            per-layer or per-model granularity, HGQ2 regularization, template sizes).
         keep_models: Keep the fitted models in the result.
         use_optuna: Use optuna's NSGA-II sampler (default: if optuna is installed); random search otherwise.
         verbose: Print one line per trial.
@@ -506,18 +573,49 @@ def search(
     """
     X = np.asarray(X, dtype=np.float64)
     y = np.asarray(y)
+    if X.ndim < 2:
+        raise ValueError("X must have a sample axis and at least one feature axis")
     task = "classify" if (y.dtype.kind in "OUSb" or (y.dtype.kind in "iu" and len(np.unique(y)) <= 50)) else "regress"
     if X_val is None:
         strat = y if task == "classify" else None
         X, X_val, y, y_val = train_test_split(X, y, test_size=0.25, random_state=seed, stratify=strat)
     t_in = FixedType.parse(input_type) if isinstance(input_type, str) else input_type
-    ctx = Ctx(t_in, task, X.shape[1], len(np.unique(y)) if task == "classify" else 0, seed, qat_epochs, nn_epochs)
-    fams = families or [n for n in list_families(task) if FAMILIES[n]["default"]]
+    base_spec = None
+    if model is not None:
+        from .nn import NetSpec, from_keras
+
+        base_spec = model if isinstance(model, NetSpec) else from_keras(model)
+        if base_spec.input_shape is not None and tuple(base_spec.input_shape) != tuple(X.shape[1:]):
+            raise ValueError(f"model expects inputs of shape {base_spec.input_shape}, X has {tuple(X.shape[1:])}")
+    ctx = Ctx(
+        t_in,
+        task,
+        int(np.prod(X.shape[1:])),
+        len(np.unique(y)) if task == "classify" else 0,
+        seed,
+        qat_epochs,
+        nn_epochs,
+        tuple(X.shape[1:]),
+        base_spec,
+        nn_space,
+    )
+    spatial = X.ndim > 2
+    if families:
+        fams = list(families)
+    else:
+        fams = [n for n in list_families(task, inputs="any" if spatial else None) if FAMILIES[n]["default"]]
+        if not fams:
+            raise ValueError(
+                "no model family is available for this data; inputs with spatial axes need qkeras-v3 or HGQ2 "
+                "(pip install 'qlearn[qkeras]' or 'qlearn[hgq2]')"
+            )
     for f in fams:
         if f not in FAMILIES:
             raise ValueError(f"unknown family {f}; known: {sorted(FAMILIES)}")
-        if FAMILIES[f]["task"] != task:
+        if FAMILIES[f]["task"] not in (task, "any"):
             raise ValueError(f"family {f} is for task {FAMILIES[f]['task']}, data is {task}")
+        if spatial and FAMILIES[f]["inputs"] != "any":
+            raise ValueError(f"family {f} needs feature vectors; X has shape {X.shape}")
         if not _requirement_ok(FAMILIES[f]["requires"]):
             raise ValueError(f"family {f} needs {FAMILIES[f]['requires']} which is not available")
     metric = COST_METRICS[cost_metric]

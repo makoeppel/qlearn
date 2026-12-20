@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `qlearn.nn`: quantized neural networks from one framework-neutral architecture (`NetSpec`), built in
+  qkeras-v3 (per-layer weight and activation bit widths) or HGQ2 (learned bit widths). `from_keras` reads a
+  float, QKeras or HGQ2 Keras model (Dense, Conv1D/2D, pooling, Flatten, BatchNormalization, ReLU/linear);
+  `mlp` and `cnn` are templates.
+- `QNetClassifier` and `QNetRegressor`: scikit-learn estimators for these networks, with hls4ml export and
+  `verify` (hls4ml C++ against Keras, bit for bit); dense qkeras-v3 networks also lower to qlearn's graph
+  for bit-exact predictions and the C / HLS / VHDL generators.
+- One EBOPs-based cost model for qkeras-v3 and HGQ2 networks (`qlearn.nn.cost`), so the search can rank
+  the two frameworks against each other.
+- Search families `qkeras_net` and `hgq2_net`, for classification and regression: MLP and CNN templates,
+  or the architecture passed with `search(..., model=keras_model)`, with per-layer (or per-model) bit
+  widths, layer-width factors and HGQ2 regularization searched; ranges in `NetSpace` (`nn_space=`).
+- `qlearn.autoquantize(model, X, y)`: AutoQKeras-style search of a given network across qkeras-v3 and HGQ2.
+- `search` accepts inputs with spatial axes (`(n, length, channels)`, `(n, height, width, channels)`) and
+  then searches the network families only.
+
+### Changed
+
+- The fixed-MLP search families `qkeras_mlp`, `hgq2_mlp` and `hgq2_mlp_reg` are no longer searched by
+  default; `qkeras_net` and `hgq2_net` replace them. They are still available by name.
+
 ## [0.1.0] - 2026-12-19
 
 First public release.

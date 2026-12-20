@@ -21,8 +21,11 @@ qlearn takes a fitted sklearn model (or Pipeline) and lowers it to a small
 integer IR, quantizes it (with optional quantization-aware fine-tuning), and
 generates **bit-exact** C99, Vitis/Vivado-HLS C++ or plain VHDL. Trees and
 neural networks come from external tools that qlearn wraps: **conifer** for
-BDTs and forests, **HGQ2** (via hls4ml) and **qkeras-v3** for MLPs. The `search`
-function compares all of them on one score-vs-resources Pareto front.
+BDTs and forests, **HGQ2** (via hls4ml) and **qkeras-v3** for neural networks.
+The `search` function is an AutoML tool for quantized models: give it a task and
+it compares all of them on one score-vs-resources Pareto front. `autoquantize`
+searches the per-layer quantization and layer widths of your own Keras network in
+qkeras-v3 and HGQ2, the job AutoQKeras did for QKeras.
 
 ```python
 from sklearn.pipeline import make_pipeline
@@ -47,8 +50,18 @@ from qlearn import search
 
 res = search(X, y, input_type="ap_fixed<12,4>", budget={"luts": 5000, "latency": 12}, n_trials=80)
 print(res.table())  # Pareto front: score vs LUT-equivalents
-best = res.best(luts=2000).model  # QModel / ConiferModel / HGQ2Classifier ...
+best = res.best(luts=2000).model  # QModel / ConiferModel / QNetClassifier ...
 best.export("vhdl", "fw/")
+```
+
+```python
+from qlearn import autoquantize
+
+# your float (or QKeras / HGQ2) Keras model: only its layers are used
+res = autoquantize(keras_model, X, y, input_type="ap_fixed<10,3>", n_trials=60, budget={"luts": 50000})
+net = res.best().model  # qkeras-v3 or HGQ2 network, per-layer quantized
+net.verify(X)  # hls4ml C++ == Keras, bit for bit
+net.export("hls4ml", "prj/")
 ```
 
 ## How it works
@@ -108,6 +121,7 @@ naming the adapter to use instead.
 | Adapter | Models | Firmware | Notes |
 |---|---|---|---|
 | `ext.conifer.ConiferModel` | GradientBoosting{Classifier,Regressor}, RandomForest*, ExtraTrees*, xgboost | conifer VHDL / HLS / FPU | Trains on inputs already quantized to the firmware type, so thresholds are exact ("QAT for trees"). qlearn writes conifer's ensemble description itself, because conifer's own sklearn converter has no regressors and mis-scores forests. Emulation uses conifer's C++ backend. |
+| `nn.QNetClassifier/Regressor`, `autoquantize` | Any chain of Dense, Conv1D/2D, pooling, Flatten, BatchNorm, ReLU, built in **qkeras-v3** (per-layer bit widths) or **HGQ2** (learned bit widths) | hls4ml (`io_parallel`); dense qkeras-v3 nets also qlearn C / HLS / VHDL | One architecture (`NetSpec`, read from your Keras model or an MLP/CNN template), two frameworks, one EBOPs-based cost model, so `search` can rank them. `verify(X)` checks hls4ml C++ against Keras bit for bit. |
 | `ext.hgq2.HGQ2Classifier/Regressor` | MLPs with HGQ2 per-weight bit widths | hls4ml (Vitis/Vivado/…) | `verify()` compiles the hls4ml model and checks it is bit-exact; `cost()` reports EBOPs. |
 | `ext.qkeras_v3.QKerasClassifier`, `qgraph_from_qkeras(model, ...)`, `qkeras_to_hls4ml`, `hls4ml_estimate` | qkeras-v3 MLPs (QDense, QActivation) | qlearn's own C / HLS / VHDL, **or** hls4ml (main branch, Keras-3 QKeras converter) | Lowered into qlearn's IR (rounding/overflow detected by probing each quantizer; integer logits equal Keras's). With hls4ml main: `export('hls4ml', dir)`, `verify_hls4ml(X)` (hls4ml C++ == Keras == qlearn graph, bit-exact), and `cost()` uses hls4ml's analytic estimators (DSP, BRAM, FF per layer, from the converted model's real precisions); LUTs and latency come from qlearn, with multipliers that hls4ml places on DSPs removed. `cost(source='qlearn')` gives qlearn's own estimate. |
 
