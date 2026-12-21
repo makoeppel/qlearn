@@ -1,0 +1,6 @@
+data/
+results/
+figures/
+envs/
+__pycache__/
+*.tar.gz

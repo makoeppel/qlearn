@@ -1,0 +1,11 @@
+{
+  "title": "Reproduction code for the qlearn paper: AutoML for quantized models on FPGAs",
+  "upload_type": "software",
+  "description": "Scripts, pinned environments and a Docker image (open-source tools only) that reproduce the experiments of the qlearn paper: cross-family versus single-family search, a comparison of search methods (random, NSGA-II, multi-objective TPE, cost-aware successive halving), a search for a Cologne Chip GateMate FPGA with Yosys, nextpnr and GHDL in the loop, and Vivado/Vitis HLS synthesis of the resulting fronts. Datasets are downloaded by download.py and are not part of this record.",
+  "creators": [{"name": "Snella Köppel, Marius", "affiliation": "ETH Zurich"}],
+  "license": "Apache-2.0",
+  "keywords": ["AutoML", "quantization", "FPGA", "hls4ml", "HGQ", "qkeras-v3", "GateMate", "da4ml"],
+  "related_identifiers": [
+    {"identifier": "https://github.com/makoeppel/qlearn", "relation": "isSupplementTo", "scheme": "url"}
+  ]
+}

@@ -1,0 +1,13 @@
+# qlk: qkeras-v3 networks (a separate environment: HGQ2 ships its own `qkeras` module)
+qlearn[automl,qkeras]==0.1.1
+qkeras-v3==1.3.2
+optuna==5.1.0
+keras==3.16.0
+jax[cpu]==0.12.2
+six
+scikit-learn==1.10.0
+numpy==2.5.5
+pandas==3.1.2
+da4ml==0.6.0
+pyarrow
+huggingface_hub
