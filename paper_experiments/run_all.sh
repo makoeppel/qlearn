@@ -34,6 +34,14 @@ export THREADS_PER_JOB=${THREADS_PER_JOB:-2}
 export KERAS_BACKEND=jax
 export QLEARN_PE_DATA=${QLEARN_PE_DATA:-$HERE/data}
 export QLEARN_PE_CACHE=${QLEARN_PE_CACHE:-$QLEARN_PE_DATA/cache}
+# keep every cache next to the data, not in $HOME (small quotas on AFS home folders)
+export SCIKIT_LEARN_DATA=${SCIKIT_LEARN_DATA:-$QLEARN_PE_CACHE/scikit_learn_data}
+export HF_HOME=${HF_HOME:-$QLEARN_PE_CACHE/huggingface}
+export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$QLEARN_PE_CACHE/xdg}
+export PIP_CACHE_DIR=${PIP_CACHE_DIR:-$QLEARN_PE_CACHE/pip}
+export KERAS_HOME=${KERAS_HOME:-$QLEARN_PE_CACHE/keras}
+export MPLCONFIGDIR=${MPLCONFIGDIR:-$QLEARN_PE_CACHE/matplotlib}
+mkdir -p "$QLEARN_PE_CACHE"
 [ -x "$HERE/envs/qlh/bin/python" ] && export QLH_PY=${QLH_PY:-$HERE/envs/qlh/bin/python}
 [ -x "$HERE/envs/qlk/bin/python" ] && export QLK_PY=${QLK_PY:-$HERE/envs/qlk/bin/python}
 

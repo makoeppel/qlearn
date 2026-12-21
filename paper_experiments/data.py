@@ -106,7 +106,7 @@ def load_jet(n_train=100_000, n_val=20_000, n_test=50_000):
         # no local copy: fetch it from OpenML (needs network access to openml.org)
         from sklearn.datasets import fetch_openml
 
-        d = fetch_openml(data_id=42468, as_frame=True, parser="auto")
+        d = fetch_openml(data_id=42468, as_frame=True, parser="auto", data_home=os.path.join(CACHE, "scikit_learn_data"))
         X = d.data.to_numpy(np.float32)
         y = d.target.astype(str).str.strip("'\"").to_numpy()
         os.makedirs(CACHE, exist_ok=True)
