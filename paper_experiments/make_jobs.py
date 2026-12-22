@@ -35,6 +35,15 @@ PRESETS = {
         trials=300,
         extra="--nn-epochs 60 --qat-epochs 100 --trial-timeout 1800",
     ),
+    # experiment B on the tabular tasks that the full preset searches with NSGA-II only
+    "methods_tabular": dict(
+        tasks_a=["pima", "sonar", "ionosphere", "wine", "breast_cancer", "diabetes"],
+        tasks_b=[],
+        seeds=list(range(10)),
+        trials=300,
+        extra="--nn-epochs 60 --qat-epochs 100 --trial-timeout 1800",
+        only_methods=["motpe", "random", "sha"],
+    ),
     "gatemate_pilot": dict(
         tasks_a=["jet", "wine_quality", "breast_cancer", "abalone"],
         tasks_b=[],
@@ -55,6 +64,10 @@ IMAGE = {"digits", "fashion14"}
 
 def jobs(p):
     out = []
+    if "only_methods" in p:  # joint search with the given methods only
+        out = [("qlh", t, "all", m, s) for s in p["seeds"] for t in p["tasks_a"] for m in p["only_methods"]]
+        return [f"{e} --task {t} --families {fs} --method {m} --seed {s} --trials {p['trials']} {p['extra']}"
+                for e, t, fs, m, s in out]  # fmt: skip
     for s in p["seeds"]:
         for t in p["tasks_a"]:
             for fs in ["all", "native", "conifer", "hgq2"]:

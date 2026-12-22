@@ -11,6 +11,7 @@
 #   download        jet tagging (OpenML 42468), COLLIDE-1M (HH_4b + minimum bias), UCI tasks, Fashion-MNIST
 #   pilot           experiments A + B at pilot scale (3 seeds, 60 trials; 114 runs)
 #   full            experiments A + B at full scale (10 seeds, 300 trials; 700 runs)
+#   methods-tabular experiment B also on the 6 tabular tasks of A: MOTPE, random, SHA (180 runs, into results/full)
 #   gatemate-pilot  experiment C: search with Yosys-for-GateMate in the loop, pilot scale (60 runs)
 #   gatemate        experiment C at full scale (5 seeds, 150 trials; 150 runs)
 #   gatemate-pnr    place and route the GateMate fronts with nextpnr (utilization, Fmax)
@@ -24,6 +25,7 @@
 #   RESULTS          result root (default ./results), figures go to ./figures
 #   SIGNAL           COLLIDE signal folder (default HH_4b);  COLLIDE_FILES  parquet files per folder (default 2)
 #   SYNTH_ARGS       extra arguments for synth.py (default "--build --vsynth")
+#   SYNTH_TASKS      regex on run names whose fronts `synth` builds (default: all), e.g. "^jet__.*__nsga2__"
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE"
@@ -51,7 +53,7 @@ need_envs() {
     : "${QLK_PY:?set QLK_PY (or run: bash run_all.sh setup)}"
 }
 
-stage_help() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
+stage_help() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 
 stage_check() {
     say "tools"
@@ -130,6 +132,7 @@ run_preset() {  # preset, result folder
 
 stage_pilot() { run_preset pilot "$RESULTS/pilot"; }
 stage_full() { run_preset full "$RESULTS/full"; }
+stage_methods_tabular() { run_preset methods_tabular "$RESULTS/full"; }  # adds to the full study's folder
 stage_gatemate_pilot() { run_preset gatemate_pilot "$RESULTS/gatemate_pilot"; }
 stage_gatemate() { run_preset gatemate "$RESULTS/gatemate"; }
 
@@ -150,8 +153,10 @@ stage_synth() {
     for d in "$RESULTS"/pilot "$RESULTS"/full; do
         [ -d "$d" ] || continue
         say "Vivado / Vitis HLS for the fronts in $d"
-        "$QLH_PY" synth.py $(ls "$d"/*.jsonl | grep -v __qkeras__) --out "$d/synth" ${SYNTH_ARGS:---build --vsynth}
-        "$QLK_PY" synth.py $(ls "$d"/*.jsonl | grep __qkeras__) --out "$d/synth" ${SYNTH_ARGS:---build --vsynth} || true
+        # SYNTH_TASKS (a regex, e.g. "^jet__") limits which runs' fronts are synthesized
+        f=$(ls "$d"/*.jsonl | xargs -n1 basename | grep -E "${SYNTH_TASKS:-.}" | sed "s,^,$d/,")
+        "$QLH_PY" synth.py $(echo "$f" | grep -v __qkeras__) --out "$d/synth" ${SYNTH_ARGS:---build --vsynth}
+        "$QLK_PY" synth.py $(echo "$f" | grep __qkeras__) --out "$d/synth" ${SYNTH_ARGS:---build --vsynth} || true
     done
 }
 
